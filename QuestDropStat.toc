@@ -1,0 +1,17 @@
+## Interface: 16001, 11509
+## Title: QuestDropStat
+## Notes: Tracks personal and cross-character drop rates for quest items from quest mobs.
+## Notes-zhCN: 统计任务物品从任务怪身上的个人与跨角色实测掉落率。
+## Author: Antigravity
+## Version: 1.0.0
+## Dependencies: QuestieDB
+## SavedVariables: QuestDropStatDB
+
+Locales\Locale.lua
+Locales\enUS.lua
+Locales\zhCN.lua
+Core\Compat.lua
+Core\Tracker.lua
+Core\Tooltip.lua
+UI\MainFrame.lua
+Core\Init.lua
