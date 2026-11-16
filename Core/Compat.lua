@@ -48,6 +48,27 @@ function Compat.GetCharacterKey()
   return tostring(name) .. "-" .. tostring(realm)
 end
 
+---Return current player metadata (name, realm, race, class, classFile, level).
+---@return table
+function Compat.GetCharacterMeta()
+  local name = _G.UnitName and _G.UnitName("player") or "Unknown"
+  local realm = _G.GetRealmName and _G.GetRealmName() or "Unknown"
+  local race = _G.UnitRace and _G.UnitRace("player") or nil
+  local className, classFile = nil, nil
+  if _G.UnitClass then
+    className, classFile = _G.UnitClass("player")
+  end
+  local level = _G.UnitLevel and _G.UnitLevel("player") or nil
+  return {
+    name = tostring(name),
+    realm = tostring(realm),
+    race = race,
+    class = className,
+    classFile = classFile,
+    level = (type(level) == "number" and level > 0) and level or nil,
+  }
+end
+
 ---Return localized item name using ItemDB first, then WoW GetItemInfo.
 ---@param itemID number
 ---@return string?
@@ -222,7 +243,8 @@ end
 ---@return string?
 local function parseObjectiveItemName(text)
   if type(text) ~= "string" then return nil end
-  local stripped = text:gsub("%s*[:：]?%s*%d+%s*/%s*%d+%s*$", "")
+  local stripped = text:gsub("%s*%d+%s*/%s*%d+%s*$", "")
+  stripped = stripped:gsub("：%s*$", ""):gsub(":%s*$", "")
   stripped = stripped:gsub("^%s+", ""):gsub("%s+$", "")
   if stripped == "" then return nil end
   return stripped
@@ -234,6 +256,19 @@ end
 local function normalizeText(s)
   if type(s) ~= "string" then return "" end
   return s:lower():gsub("[%s%p]+", "")
+end
+
+---Return true when QuestieDB marks the item as obtainable only from world objects (no NPC drops).
+---@param itemID number
+---@return boolean
+function Compat.IsWorldObjectOnlyItem(itemID)
+  if not _G.ItemDB then return false end
+  local npcs = _G.ItemDB.npcDrops and _G.ItemDB.npcDrops(itemID) or nil
+  if type(npcs) == "table" and #npcs > 0 then
+    return false
+  end
+  local objs = _G.ItemDB.objectDrops and _G.ItemDB.objectDrops(itemID) or nil
+  return type(objs) == "table" and #objs > 0
 end
 
 ---Resolve quest item objectives combining QuestDB metadata with live quest log progress.
@@ -285,13 +320,15 @@ function Compat.ResolveQuestItemObjectives(questID, questLogIndex)
         local finished = liveMatch and liveMatch.finished or (reqCount > 0 and curCount >= reqCount)
 
         seenItems[itemID] = true
-        result[#result + 1] = {
-          itemID = itemID,
-          name = itemName,
-          numFulfilled = curCount,
-          numRequired = reqCount,
-          finished = finished,
-        }
+        if not Compat.IsWorldObjectOnlyItem(itemID) then
+          result[#result + 1] = {
+            itemID = itemID,
+            name = itemName,
+            numFulfilled = curCount,
+            numRequired = reqCount,
+            finished = finished,
+          }
+        end
       end
     end
   end
@@ -305,13 +342,15 @@ function Compat.ResolveQuestItemObjectives(questID, questLogIndex)
         if type(ids) == "table" and ids[1] and not seenItems[ids[1]] then
           local itemID = ids[1]
           seenItems[itemID] = true
-          result[#result + 1] = {
-            itemID = itemID,
-            name = Compat.GetItemName(itemID) or objName,
-            numFulfilled = row.numFulfilled,
-            numRequired = row.numRequired,
-            finished = row.finished,
-          }
+          if not Compat.IsWorldObjectOnlyItem(itemID) then
+            result[#result + 1] = {
+              itemID = itemID,
+              name = Compat.GetItemName(itemID) or objName,
+              numFulfilled = row.numFulfilled,
+              numRequired = row.numRequired,
+              finished = row.finished,
+            }
+          end
         end
       end
     end

@@ -56,8 +56,32 @@ local function createDefaultDeps()
     UnitGUID = function(unit)
       return _G.UnitGUID and _G.UnitGUID(unit) or nil
     end,
+    UnitExists = function(unit)
+      return _G.UnitExists and _G.UnitExists(unit) or false
+    end,
+    UnitIsPlayer = function(unit)
+      return _G.UnitIsPlayer and _G.UnitIsPlayer(unit) or false
+    end,
+    UnitPlayerControlled = function(unit)
+      return _G.UnitPlayerControlled and _G.UnitPlayerControlled(unit) or false
+    end,
     UnitIsDead = function(unit)
       return _G.UnitIsDead and _G.UnitIsDead(unit) or false
+    end,
+    UnitIsTapDenied = function(unit)
+      return _G.UnitIsTapDenied and _G.UnitIsTapDenied(unit) or false
+    end,
+    UnitAffectingCombat = function(unit)
+      return _G.UnitAffectingCombat and _G.UnitAffectingCombat(unit) or false
+    end,
+    UnitThreatSituation = function(unit, targetUnit)
+      if _G.UnitThreatSituation then
+        return _G.UnitThreatSituation(unit, targetUnit)
+      end
+      return nil
+    end,
+    UnitLevel = function(unit)
+      return _G.UnitLevel and _G.UnitLevel(unit) or nil
     end,
     CombatLogGetCurrentEventInfo = function()
       if _G.CombatLogGetCurrentEventInfo then
@@ -112,6 +136,15 @@ function Tracker.Init(db, charKey, customDeps)
   local charData = Tracker.db.chars[Tracker.charKey]
   charData.drops = charData.drops or {}
   charData.quests = charData.quests or {}
+  if Compat.GetCharacterMeta then
+    local meta = Compat.GetCharacterMeta()
+    charData.meta = charData.meta or {}
+    for k, v in pairs(meta) do
+      if v ~= nil then
+        charData.meta[k] = v
+      end
+    end
+  end
 
   Tracker.engagedGUIDs = {}
   Tracker.engagedCount = 0
@@ -262,20 +295,45 @@ local function rebuildActiveIndexes()
   Tracker.activeItemIndex = itemIdx
 end
 
+local function syncCharMeta(levelOverride)
+  if not Tracker.db then return nil end
+  local charData = Tracker.db.chars[Tracker.charKey]
+  if not charData then return nil end
+  local Compat = Tracker.deps.Compat
+  local meta = Compat.GetCharacterMeta and Compat.GetCharacterMeta() or {}
+  charData.meta = charData.meta or {}
+  for k, v in pairs(meta) do
+    if v ~= nil then
+      charData.meta[k] = v
+    end
+  end
+  if type(levelOverride) == "number" and levelOverride > 0 then
+    charData.meta.level = levelOverride
+  end
+  return charData.meta.level
+end
+
 ---Scan the player's quest log, sync item objectives, and emit completion summaries.
 function Tracker.ScanQuestLog()
   if not Tracker.db then return end
   local Compat = Tracker.deps.Compat
   local charData = Tracker.db.chars[Tracker.charKey]
+  local playerLevel = syncCharMeta()
   local now = Tracker.deps.time()
 
   local entries = Compat.GetQuestLogEntries()
+  local loggedQuests = {}
   local seenQuests = {}
 
   for _, entry in ipairs(entries) do
+    loggedQuests[entry.questID] = true
     local itemObjectives = Compat.ResolveQuestItemObjectives(entry.questID, entry.questLogIndex)
     if #itemObjectives > 0 then
       seenQuests[entry.questID] = true
+      local resolvedItemSet = {}
+      for _, obj in ipairs(itemObjectives) do
+        resolvedItemSet[obj.itemID] = true
+      end
       local qRec = charData.quests[entry.questID]
       if not qRec then
         qRec = {
@@ -342,21 +400,50 @@ function Tracker.ScanQuestLog()
         end
       end
 
+      for existingItemID, existingItemRec in pairs(qRec.items) do
+        if not resolvedItemSet[existingItemID]
+          and (existingItemRec.kills or 0) == 0
+          and (existingItemRec.drops or 0) == 0 then
+          qRec.items[existingItemID] = nil
+        end
+      end
+
       qRec.completed = allItemsDone
       if allItemsDone and not qRec.completedAt then
         qRec.completedAt = now
       elseif not allItemsDone then
         qRec.completedAt = nil
       end
+      if allItemsDone then
+        if not qRec.completedLevel and playerLevel then
+          qRec.completedLevel = playerLevel
+        end
+      else
+        qRec.completedLevel = nil
+      end
     end
   end
 
   for questID, qRec in pairs(charData.quests) do
     if qRec.active and not seenQuests[questID] then
-      qRec.active = false
-      if qRec.completed then
-        qRec.turnedIn = true
+      local hasSamples = false
+      for _, ir in pairs(qRec.items or {}) do
+        if (ir.kills or 0) > 0 or (ir.drops or 0) > 0 then
+          hasSamples = true
+          break
+        end
       end
+      if loggedQuests[questID] and not hasSamples then
+        charData.quests[questID] = nil
+      else
+        qRec.active = false
+        if qRec.completed then
+          qRec.turnedIn = true
+        end
+      end
+    end
+    if charData.quests[questID] and (qRec.completed or qRec.turnedIn) and not qRec.completedLevel and playerLevel then
+      qRec.completedLevel = playerLevel
     end
   end
 
@@ -380,16 +467,28 @@ end
 ---@param questID number
 function Tracker.OnQuestTurnedIn(questID)
   if not Tracker.db or type(questID) ~= "number" then return end
+  local playerLevel = syncCharMeta()
   local charData = Tracker.db.chars[Tracker.charKey]
   local qRec = charData.quests[questID]
   if qRec then
     qRec.active = false
     qRec.turnedIn = true
+    qRec.completed = true
+    if playerLevel then
+      qRec.completedLevel = playerLevel
+    end
     if not qRec.completedAt then
       qRec.completedAt = Tracker.deps.time()
     end
   end
   rebuildActiveIndexes()
+  notifyUpdate()
+end
+
+---Update cached player level on PLAYER_LEVEL_UP.
+---@param newLevel number?
+function Tracker.OnPlayerLevelUp(newLevel)
+  syncCharMeta(type(newLevel) == "number" and newLevel or nil)
   notifyUpdate()
 end
 
@@ -497,6 +596,51 @@ function Tracker.RecordDrop(guid, npcID, itemID, quantity)
   end
 
   notifyUpdate()
+end
+
+---Inspect a visible unit token (target, mouseover, nameplateN) to track engagement and deaths without CLEU.
+---@param unit string?
+function Tracker.OnUnitState(unit)
+  if not Tracker.db or type(unit) ~= "string" then return end
+  local Compat = Tracker.deps.Compat
+  if Compat.IsSecret(unit) then return end
+
+  if not Tracker.deps.UnitExists(unit) then return end
+  if Tracker.deps.UnitIsPlayer(unit) or Tracker.deps.UnitPlayerControlled(unit) then return end
+
+  local guid = Tracker.deps.UnitGUID(unit)
+  if not guid or Compat.IsSecret(guid) then return end
+
+  local npcID = Compat.ParseNpcIdFromGUID(guid)
+  if not npcID or not Tracker.activeNpcIndex[npcID] then return end
+
+  local tapDenied = Tracker.deps.UnitIsTapDenied(unit)
+  if Compat.IsSecret(tapDenied) then return end
+
+  local isDead = Tracker.deps.UnitIsDead(unit)
+  if Compat.IsSecret(isDead) then return end
+
+  if not isDead then
+    if tapDenied then return end
+    local threat = Tracker.deps.UnitThreatSituation("player", unit)
+    local hasThreat = (not Compat.IsSecret(threat)) and threat ~= nil
+    local unitCombat = Tracker.deps.UnitAffectingCombat(unit)
+    local playerCombat = Tracker.deps.UnitAffectingCombat("player")
+    if Compat.IsSecret(unitCombat) or Compat.IsSecret(playerCombat) then return end
+
+    if hasThreat or (unit == "target" and playerCombat and unitCombat) then
+      trackSessionGuid(Tracker.engagedGUIDs, "engagedCount", guid)
+    end
+    return
+  end
+
+  if not Tracker.countedKillGUIDs[guid] then
+    local playerCombat = Tracker.deps.UnitAffectingCombat("player")
+    local targetInCombat = (unit == "target") and (not tapDenied) and (not Compat.IsSecret(playerCombat)) and playerCombat
+    if Tracker.engagedGUIDs[guid] or targetInCombat then
+      Tracker.RecordKill(guid, npcID)
+    end
+  end
 end
 
 ---Handle COMBAT_LOG_EVENT_UNFILTERED.
@@ -816,6 +960,76 @@ function Tracker.GetQuestStatsView(questID)
 
   table.sort(itemsView, function(a, b) return a.itemID < b.itemID end)
 
+  local questTotalKills, questTotalDrops = 0, 0
+  for _, iv in ipairs(itemsView) do
+    questTotalKills = questTotalKills + (iv.total.kills or 0)
+    questTotalDrops = questTotalDrops + (iv.total.drops or 0)
+  end
+
+  local charRecords = {}
+  for cKey, cData in pairs(Tracker.db.chars) do
+    local cq = cData.quests and cData.quests[questID]
+    if cq then
+      local meta = cData.meta or {}
+      local curSum, reqSum = 0, 0
+      local cKills, cDrops = 0, 0
+      for itemID, ir in pairs(cq.items or {}) do
+        curSum = curSum + (ir.currentCount or 0)
+        reqSum = reqSum + (ir.requiredCount or 0)
+
+        local lifeDrops = cData.drops and cData.drops[itemID]
+        if lifeDrops then
+          for _, bucket in pairs(lifeDrops) do
+            cKills = cKills + (bucket.kills or 0)
+            cDrops = cDrops + (bucket.drops or 0)
+          end
+        else
+          cKills = cKills + (ir.kills or 0)
+          cDrops = cDrops + (ir.drops or 0)
+        end
+      end
+
+      local statusCode = "inactive"
+      if cq.turnedIn then
+        statusCode = "turnedIn"
+      elseif cq.completed then
+        statusCode = "completed"
+      elseif cq.active then
+        statusCode = "active"
+      end
+
+      local fallbackName = cKey:match("^([^-]+)") or cKey
+      charRecords[#charRecords + 1] = {
+        charKey = cKey,
+        name = meta.name or fallbackName,
+        race = meta.race or L["NO_DATA"],
+        class = meta.class or L["NO_DATA"],
+        classFile = meta.classFile,
+        completedLevel = cq.completedLevel,
+        statusCode = statusCode,
+        currentCount = curSum,
+        requiredCount = reqSum,
+        kills = cKills,
+        drops = cDrops,
+        rate = formatPercent(cDrops, cKills),
+        isCurrent = (cKey == Tracker.charKey),
+      }
+    end
+  end
+
+  local statusOrder = { turnedIn = 1, completed = 2, active = 3, inactive = 4 }
+  table.sort(charRecords, function(a, b)
+    if a.isCurrent ~= b.isCurrent then
+      return a.isCurrent
+    end
+    local sa = statusOrder[a.statusCode] or 9
+    local sb = statusOrder[b.statusCode] or 9
+    if sa ~= sb then
+      return sa < sb
+    end
+    return a.charKey < b.charKey
+  end)
+
   return {
     questID = questID,
     title = qRec.title,
@@ -824,7 +1038,11 @@ function Tracker.GetQuestStatsView(questID)
     active = qRec.active == true,
     completed = qRec.completed == true,
     turnedIn = qRec.turnedIn == true,
+    totalKills = questTotalKills,
+    totalDrops = questTotalDrops,
+    totalRate = formatPercent(questTotalDrops, questTotalKills),
     items = itemsView,
+    charRecords = charRecords,
   }
 end
 

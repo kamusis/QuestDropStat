@@ -6,11 +6,11 @@ ns.UI = UI
 local L = ns.L
 local Tracker = ns.Tracker
 
-local MAIN_WIDTH = 780
-local MAIN_HEIGHT = 510
+local MAIN_WIDTH = 920
+local MAIN_HEIGHT = 530
 local LEFT_WIDTH = 250
 local TREE_ROW_WIDTH = 214
-local DETAIL_WIDTH = 456
+local DETAIL_WIDTH = 596
 
 local mainFrame = nil
 local minimapButton = nil
@@ -58,8 +58,12 @@ end
 
 local function resetDetailPool()
   for i = 1, detailPool.usedFrames do
-    detailPool.frames[i]:Hide()
-    detailPool.frames[i]:ClearAllPoints()
+    local f = detailPool.frames[i]
+    f:Hide()
+    f:ClearAllPoints()
+    if f.SetBackdrop then
+      f:SetBackdrop(nil)
+    end
   end
   for i = 1, detailPool.usedStrings do
     detailPool.strings[i]:Hide()
@@ -209,22 +213,18 @@ local function renderDetails()
     -- Item header box
     local headerBox = acquireBox(container)
     headerBox:SetPoint("TOPLEFT", 4, y)
-    headerBox:SetSize(DETAIL_WIDTH - 8, 48)
     applyDarkPanelBackdrop(headerBox, 0.75, { 0.35, 0.35, 0.42, 0.85 })
 
     local icon = acquireTexture(headerBox)
-    icon:SetPoint("LEFT", 8, 0)
+    icon:SetPoint("TOPLEFT", 8, -9)
     icon:SetSize(30, 30)
     icon:SetTexture(item.icon or "Interface\\Icons\\INV_Misc_QuestionMark")
 
-    local itemName = acquireText(headerBox, "GameFontNormal")
-    itemName:SetPoint("TOPLEFT", icon, "TOPRIGHT", 8, 1)
-    itemName:SetWidth(270)
-    itemName:SetText(item.name)
-
     local progText = acquireText(headerBox, "GameFontNormal")
     progText:SetPoint("TOPRIGHT", -10, -8)
+    progText:SetWidth(76)
     progText:SetJustifyH("RIGHT")
+    progText:SetWordWrap(false)
     if item.mine.completed then
       progText:SetTextColor(0.3, 1.0, 0.4)
     else
@@ -232,8 +232,14 @@ local function renderDetails()
     end
     progText:SetText(string.format("%d / %d", item.mine.currentCount, item.mine.requiredCount))
 
+    local itemName = acquireText(headerBox, "GameFontNormal")
+    itemName:SetPoint("TOPLEFT", icon, "TOPRIGHT", 8, 1)
+    itemName:SetWidth(DETAIL_WIDTH - 134)
+    itemName:SetWordWrap(false)
+    itemName:SetText(item.name)
+
     local runLine = acquireText(headerBox, "GameFontHighlightSmall")
-    runLine:SetPoint("BOTTOMLEFT", icon, "BOTTOMRIGHT", 8, -1)
+    runLine:SetPoint("TOPLEFT", itemName, "BOTTOMLEFT", 0, -4)
     runLine:SetWidth(DETAIL_WIDTH - 64)
     runLine:SetTextColor(0.8, 0.85, 0.9)
     local runMsg = string.format(
@@ -247,99 +253,10 @@ local function renderDetails()
     end
     runLine:SetText(runMsg)
 
-    y = y - 54
+    local headerHeight = math.max(48, 12 + itemName:GetStringHeight() + 4 + runLine:GetStringHeight() + 8)
+    headerBox:SetSize(DETAIL_WIDTH - 8, headerHeight)
 
-    -- 3-column summary row: Mine | Others | Total
-    local otherLinesCount = math.min(4, #item.others.chars)
-    local extraOtherLine = (#item.others.chars > 4) and 1 or 0
-    local cardHeight = math.max(58, 40 + (otherLinesCount + extraOtherLine) * 14)
-
-    -- Card 1: Current Character
-    local cardMine = acquireBox(container)
-    cardMine:SetPoint("TOPLEFT", 4, y)
-    cardMine:SetSize(144, cardHeight)
-    applyDarkPanelBackdrop(cardMine, 0.65, { 0.3, 0.55, 0.4, 0.8 })
-
-    local mineTitle = acquireText(cardMine, "GameFontNormalSmall")
-    mineTitle:SetPoint("TOPLEFT", 8, -6)
-    mineTitle:SetTextColor(0.45, 0.95, 0.6)
-    mineTitle:SetText(L["SEC_MINE"])
-
-    local mineProg = acquireText(cardMine, "GameFontHighlightSmall")
-    mineProg:SetPoint("TOPLEFT", 8, -22)
-    mineProg:SetWidth(128)
-    mineProg:SetText(string.format(L["PROGRESS_LABEL"], item.mine.currentCount, item.mine.requiredCount))
-
-    local mineRate = acquireText(cardMine, "GameFontHighlightSmall")
-    mineRate:SetPoint("TOPLEFT", 8, -36)
-    mineRate:SetWidth(128)
-    local mineRateStr = (item.mine.kills > 0) and string.format("%.1f%%", item.mine.rate) or L["NO_DATA"]
-    mineRate:SetText(string.format(L["SAMPLE_LABEL"], mineRateStr, item.mine.drops, item.mine.kills))
-
-    -- Card 2: Other Characters
-    local cardOthers = acquireBox(container)
-    cardOthers:SetPoint("TOPLEFT", cardMine, "TOPRIGHT", 6, 0)
-    cardOthers:SetSize(156, cardHeight)
-    applyDarkPanelBackdrop(cardOthers, 0.65, { 0.35, 0.45, 0.6, 0.8 })
-
-    local othersTitle = acquireText(cardOthers, "GameFontNormalSmall")
-    othersTitle:SetPoint("TOPLEFT", 8, -6)
-    othersTitle:SetTextColor(0.55, 0.8, 1.0)
-    othersTitle:SetText(L["SEC_OTHERS"])
-
-    local othersRate = acquireText(cardOthers, "GameFontHighlightSmall")
-    othersRate:SetPoint("TOPLEFT", 8, -22)
-    othersRate:SetWidth(140)
-    local othersRateStr = (item.others.kills > 0) and string.format("%.1f%%", item.others.rate) or L["NO_DATA"]
-    othersRate:SetText(string.format(L["SAMPLE_LABEL"], othersRateStr, item.others.drops, item.others.kills))
-
-    if #item.others.chars == 0 then
-      local noneText = acquireText(cardOthers, "GameFontHighlightSmall")
-      noneText:SetPoint("TOPLEFT", 8, -36)
-      noneText:SetWidth(140)
-      noneText:SetTextColor(0.6, 0.6, 0.64)
-      noneText:SetText(L["OTHERS_NONE"])
-    else
-      for cIdx = 1, otherLinesCount do
-        local oc = item.others.chars[cIdx]
-        local cLine = acquireText(cardOthers, "GameFontHighlightSmall")
-        cLine:SetPoint("TOPLEFT", 8, -36 - (cIdx - 1) * 14)
-        cLine:SetWidth(140)
-        cLine:SetWordWrap(false)
-        cLine:SetTextColor(0.85, 0.88, 0.92)
-        if oc.kills > 0 then
-          cLine:SetText(string.format(L["CHAR_PROGRESS_ITEM"], oc.charKey, oc.currentCount, oc.requiredCount, oc.rate))
-        else
-          cLine:SetText(string.format(L["CHAR_PROGRESS_NO_KILLS"], oc.charKey, oc.currentCount, oc.requiredCount))
-        end
-      end
-      if extraOtherLine == 1 then
-        local moreText = acquireText(cardOthers, "GameFontHighlightSmall")
-        moreText:SetPoint("TOPLEFT", 8, -36 - otherLinesCount * 14)
-        moreText:SetWidth(140)
-        moreText:SetTextColor(0.65, 0.65, 0.7)
-        moreText:SetText(string.format(L["OTHERS_CHAR_COUNT"], #item.others.chars))
-      end
-    end
-
-    -- Card 3: Account Total
-    local cardTotal = acquireBox(container)
-    cardTotal:SetPoint("TOPLEFT", cardOthers, "TOPRIGHT", 6, 0)
-    cardTotal:SetSize(136, cardHeight)
-    applyDarkPanelBackdrop(cardTotal, 0.65, { 0.65, 0.52, 0.25, 0.85 })
-
-    local totalTitle = acquireText(cardTotal, "GameFontNormalSmall")
-    totalTitle:SetPoint("TOPLEFT", 8, -6)
-    totalTitle:SetTextColor(1.0, 0.82, 0.3)
-    totalTitle:SetText(L["SEC_TOTAL"])
-
-    local totalRate = acquireText(cardTotal, "GameFontHighlightSmall")
-    totalRate:SetPoint("TOPLEFT", 8, -22)
-    totalRate:SetWidth(120)
-    local totalRateStr = (item.total.kills > 0) and string.format("%.1f%%", item.total.rate) or L["NO_DATA"]
-    totalRate:SetText(string.format(L["SAMPLE_LABEL"], totalRateStr, item.total.drops, item.total.kills))
-
-    y = y - (cardHeight + 8)
+    y = y - (headerHeight + 6)
 
     -- Per-NPC breakdown table header
     local tblHeader = acquireBox(container)
@@ -349,24 +266,18 @@ local function renderDetails()
 
     local colNpc = acquireText(tblHeader, "GameFontNormalSmall")
     colNpc:SetPoint("LEFT", 8, 0)
-    colNpc:SetWidth(156)
+    colNpc:SetWidth(310)
     colNpc:SetText(L["COL_NPC"])
 
     local colMine = acquireText(tblHeader, "GameFontNormalSmall")
-    colMine:SetPoint("LEFT", 168, 0)
-    colMine:SetWidth(90)
+    colMine:SetPoint("LEFT", 322, 0)
+    colMine:SetWidth(126)
     colMine:SetJustifyH("RIGHT")
     colMine:SetText(L["COL_MINE"])
 
-    local colOthers = acquireText(tblHeader, "GameFontNormalSmall")
-    colOthers:SetPoint("LEFT", 262, 0)
-    colOthers:SetWidth(90)
-    colOthers:SetJustifyH("RIGHT")
-    colOthers:SetText(L["COL_OTHERS"])
-
     local colTotal = acquireText(tblHeader, "GameFontNormalSmall")
-    colTotal:SetPoint("LEFT", 356, 0)
-    colTotal:SetWidth(86)
+    colTotal:SetPoint("LEFT", 454, 0)
+    colTotal:SetWidth(126)
     colTotal:SetJustifyH("RIGHT")
     colTotal:SetText(L["COL_TOTAL"])
 
@@ -392,28 +303,21 @@ local function renderDetails()
 
       local cNpc = acquireText(rowBox, "GameFontHighlightSmall")
       cNpc:SetPoint("LEFT", 8, 0)
-      cNpc:SetWidth(156)
+      cNpc:SetWidth(310)
       cNpc:SetWordWrap(false)
       cNpc:SetTextColor(r, g, b)
       cNpc:SetText(npcRow.npcName)
 
       local cMine = acquireText(rowBox, "GameFontHighlightSmall")
-      cMine:SetPoint("LEFT", 168, 0)
-      cMine:SetWidth(90)
+      cMine:SetPoint("LEFT", 322, 0)
+      cMine:SetWidth(126)
       cMine:SetJustifyH("RIGHT")
       cMine:SetTextColor(r, g, b)
       cMine:SetText(formatRateCell(npcRow.mineDrops, npcRow.mineKills))
 
-      local cOthers = acquireText(rowBox, "GameFontHighlightSmall")
-      cOthers:SetPoint("LEFT", 262, 0)
-      cOthers:SetWidth(90)
-      cOthers:SetJustifyH("RIGHT")
-      cOthers:SetTextColor(r, g, b)
-      cOthers:SetText(formatRateCell(npcRow.othersDrops, npcRow.othersKills))
-
       local cTotal = acquireText(rowBox, "GameFontHighlightSmall")
-      cTotal:SetPoint("LEFT", 356, 0)
-      cTotal:SetWidth(86)
+      cTotal:SetPoint("LEFT", 454, 0)
+      cTotal:SetWidth(126)
       cTotal:SetJustifyH("RIGHT")
       if isUnhunted then
         cTotal:SetTextColor(0.5, 0.5, 0.54)
@@ -427,6 +331,181 @@ local function renderDetails()
     end
 
     y = y - 14
+  end
+
+  -- Bottom character completion records table
+  if view.charRecords and #view.charRecords > 0 then
+    local secTitle = acquireText(container, "GameFontNormal")
+    secTitle:SetPoint("TOPLEFT", 6, y)
+    secTitle:SetWidth(280)
+    secTitle:SetTextColor(1.0, 0.82, 0.2)
+    secTitle:SetText(L["SEC_CHAR_RECORDS"])
+
+    local secTotal = acquireText(container, "GameFontNormal")
+    secTotal:SetPoint("TOPRIGHT", -8, y)
+    secTotal:SetWidth(280)
+    secTotal:SetJustifyH("RIGHT")
+    secTotal:SetTextColor(1.0, 0.85, 0.35)
+    local totalPctStr = (view.totalKills and view.totalKills > 0) and string.format("%.1f%%", view.totalRate) or L["NO_DATA"]
+    secTotal:SetText(string.format(L["TOTAL_DROP_RATE"], totalPctStr, view.totalDrops or 0, view.totalKills or 0))
+    y = y - 20
+
+    local cHeader = acquireBox(container)
+    cHeader:SetPoint("TOPLEFT", 4, y)
+    cHeader:SetSize(DETAIL_WIDTH - 8, 22)
+    applyDarkPanelBackdrop(cHeader, 0.85, { 0.35, 0.35, 0.4, 0.8 })
+
+    local hName = acquireText(cHeader, "GameFontNormalSmall")
+    hName:SetPoint("LEFT", 8, 0)
+    hName:SetWidth(98)
+    hName:SetWordWrap(false)
+    hName:SetText(L["COL_CHAR_NAME"])
+
+    local hRace = acquireText(cHeader, "GameFontNormalSmall")
+    hRace:SetPoint("LEFT", 108, 0)
+    hRace:SetWidth(92)
+    hRace:SetWordWrap(false)
+    hRace:SetText(L["COL_RACE"])
+
+    local hClass = acquireText(cHeader, "GameFontNormalSmall")
+    hClass:SetPoint("LEFT", 202, 0)
+    hClass:SetWidth(64)
+    hClass:SetWordWrap(false)
+    hClass:SetText(L["COL_CLASS"])
+
+    local hLvl = acquireText(cHeader, "GameFontNormalSmall")
+    hLvl:SetPoint("LEFT", 268, 0)
+    hLvl:SetWidth(52)
+    hLvl:SetJustifyH("CENTER")
+    hLvl:SetWordWrap(false)
+    hLvl:SetText(L["COL_COMPLETE_LEVEL"])
+
+    local hProg = acquireText(cHeader, "GameFontNormalSmall")
+    hProg:SetPoint("LEFT", 322, 0)
+    hProg:SetWidth(54)
+    hProg:SetJustifyH("CENTER")
+    hProg:SetWordWrap(false)
+    hProg:SetText(L["COL_PROGRESS"])
+
+    local hRate = acquireText(cHeader, "GameFontNormalSmall")
+    hRate:SetPoint("LEFT", 378, 0)
+    hRate:SetWidth(124)
+    hRate:SetJustifyH("RIGHT")
+    hRate:SetWordWrap(false)
+    hRate:SetText(L["COL_DROP_RATE"])
+
+    local hStatus = acquireText(cHeader, "GameFontNormalSmall")
+    hStatus:SetPoint("LEFT", 504, 0)
+    hStatus:SetWidth(76)
+    hStatus:SetJustifyH("RIGHT")
+    hStatus:SetWordWrap(false)
+    hStatus:SetText(L["COL_STATUS"])
+
+    y = y - 24
+
+    for rowIdx, rec in ipairs(view.charRecords) do
+      local rowBox = acquireBox(container)
+      rowBox:SetPoint("TOPLEFT", 4, y)
+      rowBox:SetSize(DETAIL_WIDTH - 8, 20)
+      local rowBg = acquireTexture(rowBox)
+      rowBg:SetAllPoints()
+      if rowIdx % 2 == 0 then
+        rowBg:SetColorTexture(1, 1, 1, 0.03)
+      else
+        rowBg:SetColorTexture(0, 0, 0, 0.15)
+      end
+
+      local cr, cg, cb = 0.92, 0.92, 0.94
+      if rec.classFile then
+        if _G.C_ClassColor and _G.C_ClassColor.GetClassColor then
+          local cc = _G.C_ClassColor.GetClassColor(rec.classFile)
+          if cc then cr, cg, cb = cc.r, cc.g, cc.b end
+        elseif _G.RAID_CLASS_COLORS and _G.RAID_CLASS_COLORS[rec.classFile] then
+          local cc = _G.RAID_CLASS_COLORS[rec.classFile]
+          cr, cg, cb = cc.r, cc.g, cc.b
+        end
+      end
+
+      local cName = acquireText(rowBox, "GameFontHighlightSmall")
+      cName:SetPoint("LEFT", 8, 0)
+      cName:SetWidth(98)
+      cName:SetWordWrap(false)
+      cName:SetTextColor(cr, cg, cb)
+      cName:SetText(rec.name)
+
+      local cRace = acquireText(rowBox, "GameFontHighlightSmall")
+      cRace:SetPoint("LEFT", 108, 0)
+      cRace:SetWidth(92)
+      cRace:SetWordWrap(false)
+      cRace:SetTextColor(0.9, 0.9, 0.92)
+      cRace:SetText(rec.race or L["NO_DATA"])
+
+      local cClass = acquireText(rowBox, "GameFontHighlightSmall")
+      cClass:SetPoint("LEFT", 202, 0)
+      cClass:SetWidth(64)
+      cClass:SetWordWrap(false)
+      cClass:SetTextColor(cr, cg, cb)
+      cClass:SetText(rec.class or L["NO_DATA"])
+
+      local cLvl = acquireText(rowBox, "GameFontHighlightSmall")
+      cLvl:SetPoint("LEFT", 268, 0)
+      cLvl:SetWidth(52)
+      cLvl:SetJustifyH("CENTER")
+      cLvl:SetWordWrap(false)
+      if rec.completedLevel then
+        cLvl:SetTextColor(1.0, 0.85, 0.35)
+        cLvl:SetText(tostring(rec.completedLevel))
+      else
+        cLvl:SetTextColor(0.55, 0.55, 0.6)
+        cLvl:SetText(L["NO_DATA"])
+      end
+
+      local cProg = acquireText(rowBox, "GameFontHighlightSmall")
+      cProg:SetPoint("LEFT", 322, 0)
+      cProg:SetWidth(54)
+      cProg:SetJustifyH("CENTER")
+      cProg:SetWordWrap(false)
+      cProg:SetTextColor(0.9, 0.9, 0.92)
+      cProg:SetText(string.format("%d/%d", rec.currentCount or 0, rec.requiredCount or 0))
+
+      local cRate = acquireText(rowBox, "GameFontHighlightSmall")
+      cRate:SetPoint("LEFT", 378, 0)
+      cRate:SetWidth(124)
+      cRate:SetJustifyH("RIGHT")
+      cRate:SetWordWrap(false)
+      if rec.kills and rec.kills > 0 then
+        cRate:SetTextColor(0.95, 0.95, 0.98)
+        cRate:SetText(formatRateCell(rec.drops, rec.kills))
+      else
+        cRate:SetTextColor(0.55, 0.55, 0.6)
+        cRate:SetText(L["NO_DATA"])
+      end
+
+      local statusText = L["STATUS_INACTIVE_SHORT"]
+      local strR, strG, strB = 0.65, 0.65, 0.68
+      if rec.statusCode == "turnedIn" then
+        statusText = L["STATUS_TURNED_IN"]
+        strR, strG, strB = 0.4, 0.9, 0.5
+      elseif rec.statusCode == "completed" then
+        statusText = L["STATUS_COMPLETED"]
+        strR, strG, strB = 0.3, 1.0, 0.4
+      elseif rec.statusCode == "active" then
+        statusText = L["STATUS_ACTIVE"]
+        strR, strG, strB = 1.0, 0.85, 0.35
+      end
+
+      local cStatus = acquireText(rowBox, "GameFontHighlightSmall")
+      cStatus:SetPoint("LEFT", 504, 0)
+      cStatus:SetWidth(76)
+      cStatus:SetJustifyH("RIGHT")
+      cStatus:SetWordWrap(false)
+      cStatus:SetTextColor(strR, strG, strB)
+      cStatus:SetText(statusText)
+
+      y = y - 20
+    end
+
+    y = y - 10
   end
 
   container:SetHeight(math.max(200, math.abs(y) + 16))
@@ -528,15 +607,46 @@ local function renderTree()
   renderDetails()
 end
 
+local function setTabButtonSelected(btn, selected)
+  if not btn then return end
+  if btn.SetBackdropColor and btn.SetBackdropBorderColor then
+    if selected then
+      btn:SetBackdropColor(0.18, 0.38, 0.62, 0.95)
+      btn:SetBackdropBorderColor(1.0, 0.82, 0.2, 1.0)
+    else
+      btn:SetBackdropColor(0.09, 0.09, 0.12, 0.85)
+      btn:SetBackdropBorderColor(0.35, 0.35, 0.4, 0.8)
+    end
+  end
+  if btn.label then
+    if selected then
+      btn.label:SetTextColor(1.0, 0.88, 0.35)
+    else
+      btn.label:SetTextColor(0.72, 0.72, 0.76)
+    end
+  end
+end
+
+local function createTabButton(parent, width, height, text)
+  local btn = createBackdropFrame("Button", nil, parent)
+  btn:SetSize(width, height)
+  applyDarkPanelBackdrop(btn, 0.85, { 0.35, 0.35, 0.4, 0.8 })
+
+  local hl = btn:CreateTexture(nil, "HIGHLIGHT")
+  hl:SetAllPoints()
+  hl:SetColorTexture(1, 1, 1, 0.08)
+
+  local label = btn:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+  label:SetPoint("CENTER", 0, 0)
+  label:SetText(text)
+  btn.label = label
+  return btn
+end
+
 local function updateModeButtons()
   if not mainFrame then return end
-  if currentMode == "active" then
-    mainFrame.btnActive:Disable()
-    mainFrame.btnHistory:Enable()
-  else
-    mainFrame.btnActive:Enable()
-    mainFrame.btnHistory:Disable()
-  end
+  setTabButtonSelected(mainFrame.btnActive, currentMode == "active")
+  setTabButtonSelected(mainFrame.btnHistory, currentMode == "history")
 end
 
 local function updateMinimapButtonPosition()
@@ -634,20 +744,16 @@ local function createMainFrame()
   closeBtn:SetPoint("TOPRIGHT", -4, -4)
 
   -- Top toolbar
-  local btnActive = _G.CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
-  btnActive:SetSize(104, 22)
-  btnActive:SetPoint("TOPLEFT", 12, -34)
-  btnActive:SetText(L["TAB_ACTIVE"])
+  local btnActive = createTabButton(f, 104, 24, L["TAB_ACTIVE"])
+  btnActive:SetPoint("TOPLEFT", 12, -33)
   btnActive:SetScript("OnClick", function()
     currentMode = "active"
     updateModeButtons()
     renderTree()
   end)
 
-  local btnHistory = _G.CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
-  btnHistory:SetSize(104, 22)
+  local btnHistory = createTabButton(f, 104, 24, L["TAB_HISTORY"])
   btnHistory:SetPoint("LEFT", btnActive, "RIGHT", 6, 0)
-  btnHistory:SetText(L["TAB_HISTORY"])
   btnHistory:SetScript("OnClick", function()
     currentMode = "history"
     updateModeButtons()
@@ -660,15 +766,6 @@ local function createMainFrame()
   btnReset:SetText(L["BTN_RESET_CHAR"])
   btnReset:SetScript("OnClick", function()
     _G.StaticPopup_Show("QUESTDROPSTAT_RESET_CHAR")
-  end)
-
-  local btnRefresh = _G.CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
-  btnRefresh:SetSize(80, 22)
-  btnRefresh:SetPoint("RIGHT", btnReset, "LEFT", -6, 0)
-  btnRefresh:SetText(L["BTN_REFRESH"])
-  btnRefresh:SetScript("OnClick", function()
-    Tracker.ScanQuestLog()
-    UI.Refresh()
   end)
 
   -- Left quest tree pane

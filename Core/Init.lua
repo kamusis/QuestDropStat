@@ -45,14 +45,39 @@ local function bootstrap()
   _G.DEFAULT_CHAT_FRAME:AddMessage(L["LOADED_MSG"])
 end
 
+local function isCombatLogProtected()
+  if _G.WOW_PROJECT_CAMELOT ~= nil and _G.WOW_PROJECT_ID == _G.WOW_PROJECT_CAMELOT then
+    return true
+  end
+  if _G.GetBuildInfo then
+    local tocVersion = select(4, _G.GetBuildInfo())
+    if type(tocVersion) == "number" and tocVersion >= 16000 and tocVersion < 20000 then
+      return true
+    end
+    if type(tocVersion) == "number" and tocVersion >= 120000 then
+      return true
+    end
+  end
+  return type(_G.CombatLogGetCurrentEventInfo) ~= "function"
+end
+
 frame:RegisterEvent("ADDON_LOADED")
 frame:RegisterEvent("PLAYER_LOGIN")
 frame:RegisterEvent("QUEST_ACCEPTED")
 frame:RegisterEvent("QUEST_TURNED_IN")
 frame:RegisterEvent("QUEST_REMOVED")
 frame:RegisterEvent("QUEST_LOG_UPDATE")
-frame:RegisterEvent("COMBAT_LOG_EVENT_UNFILTERED")
 frame:RegisterEvent("LOOT_READY")
+frame:RegisterEvent("PLAYER_TARGET_CHANGED")
+frame:RegisterEvent("UPDATE_MOUSEOVER_UNIT")
+frame:RegisterEvent("NAME_PLATE_UNIT_ADDED")
+frame:RegisterEvent("UNIT_HEALTH")
+frame:RegisterEvent("UNIT_FLAGS")
+frame:RegisterEvent("PLAYER_LEVEL_UP")
+
+if not isCombatLogProtected() then
+  frame:RegisterEvent("COMBAT_LOG_EVENT_UNFILTERED")
+end
 
 frame:SetScript("OnEvent", function(_, event, arg1, arg2)
   if event == "ADDON_LOADED" then
@@ -81,6 +106,18 @@ frame:SetScript("OnEvent", function(_, event, arg1, arg2)
     Tracker.OnCombatLogEvent()
   elseif event == "LOOT_READY" then
     Tracker.OnLootReady()
+  elseif event == "PLAYER_TARGET_CHANGED" then
+    Tracker.OnUnitState("target")
+  elseif event == "UPDATE_MOUSEOVER_UNIT" then
+    Tracker.OnUnitState("mouseover")
+  elseif event == "NAME_PLATE_UNIT_ADDED" then
+    Tracker.OnUnitState(arg1)
+  elseif event == "UNIT_HEALTH" or event == "UNIT_FLAGS" then
+    if type(arg1) == "string" and (arg1 == "target" or arg1 == "mouseover" or arg1:match("^nameplate%d+$")) then
+      Tracker.OnUnitState(arg1)
+    end
+  elseif event == "PLAYER_LEVEL_UP" then
+    Tracker.OnPlayerLevelUp(arg1)
   end
 end)
 
