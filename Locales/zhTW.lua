@@ -16,6 +16,17 @@ L["UNKNOWN_ZONE"] = "其他區域"
 -- Chat completion summary
 L["COMPLETE_SUMMARY_FULL"] = "|cff33ff99[QuestDropStat]|r 《%s》%s (%d/%d)：共擊殺 %d 隻任務怪，掉落 %d 次，實測掉落率 %.1f%%"
 L["COMPLETE_SUMMARY_PARTIAL"] = "|cff33ff99[QuestDropStat]|r 《%s》%s (%d/%d)：共擊殺 %d 隻任務怪，掉落 %d 次（插件開啟後紀錄），實測掉落率 %.1f%%"
+L["HUD_PROGRESS_FULL"] = "|cff33ff99《%s》|r%s (%d/%d)：共擊殺 %d 隻任務怪，掉落 %d 次，實測掉落率 %.1f%%"
+L["HUD_PROGRESS_PARTIAL"] = "|cff33ff99《%s》|r%s (%d/%d)：共擊殺 %d 隻任務怪，掉落 %d 次（插件開啟後紀錄），實測掉落率 %.1f%%"
+L["HUD_PREVIEW"] = "|cff33ff99[QuestDropStat]|r 螢幕進度提示（左鍵拖曳調整，Shift+右鍵小地圖或 /qds lock 鎖定）"
+L["HUD_ENABLED_MSG"] = "|cff33ff99[QuestDropStat]|r 螢幕進度提示：已開啟"
+L["HUD_DISABLED_MSG"] = "|cff33ff99[QuestDropStat]|r 螢幕進度提示：已關閉"
+L["HUD_LOCKED_MSG"] = "|cff33ff99[QuestDropStat]|r 螢幕提示位置：已鎖定（脫離戰鬥 5 秒後自動隱藏）"
+L["HUD_UNLOCKED_MSG"] = "|cff33ff99[QuestDropStat]|r 螢幕提示位置：已解鎖（常駐顯示，可拖曳位置）"
+L["STATE_ON"] = "開啟"
+L["STATE_OFF"] = "關閉"
+L["STATE_LOCKED"] = "已鎖定"
+L["STATE_UNLOCKED"] = "已解鎖"
 
 -- Tooltip
 L["TOOLTIP_DROP_LINE"] = "%s: %.1f%% (%d/%d)"
@@ -24,7 +35,7 @@ L["TOOLTIP_CHAR_TAG"] = "本角色"
 
 -- Minimap button
 L["MINIMAP_TOOLTIP_TITLE"] = "QuestDropStat 任務掉落率統計"
-L["MINIMAP_TOOLTIP_HINT"] = "左鍵點擊：開啟/關閉統計介面\n拖曳：調整按鈕位置"
+L["MINIMAP_TOOLTIP_HINT"] = "左鍵點擊：開啟/關閉統計介面\n右鍵點擊：螢幕提示（%s）\nShift+右鍵：鎖定/解鎖位置（%s）\n拖曳：調整按鈕位置"
 
 -- Main UI
 L["UI_TITLE"] = "QuestDropStat - 任務物品掉落率統計"

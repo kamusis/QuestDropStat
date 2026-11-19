@@ -14,6 +14,9 @@ local DETAIL_WIDTH = 596
 
 local mainFrame = nil
 local minimapButton = nil
+local hudFrame = nil
+local hudDriver = nil
+local hudPreviewUntil = 0
 local currentMode = "active"
 local selectedQuestID = nil
 local collapsedZones = {}
@@ -658,6 +661,102 @@ local function updateMinimapButtonPosition()
   minimapButton:SetPoint("CENTER", _G.Minimap, "CENTER", math.cos(rad) * radius, math.sin(rad) * radius)
 end
 
+local function showMinimapTooltip(btn)
+  if not _G.GameTooltip or not btn then return end
+  _G.GameTooltip:SetOwner(btn, "ANCHOR_LEFT")
+  _G.GameTooltip:AddLine(L["MINIMAP_TOOLTIP_TITLE"], 1, 0.82, 0)
+  local stateText = Tracker.IsOnScreenEnabled() and L["STATE_ON"] or L["STATE_OFF"]
+  local lockText = Tracker.IsOnScreenLocked() and L["STATE_LOCKED"] or L["STATE_UNLOCKED"]
+  _G.GameTooltip:AddLine(string.format(L["MINIMAP_TOOLTIP_HINT"], stateText, lockText), 0.85, 0.85, 0.85, true)
+  _G.GameTooltip:Show()
+end
+
+local function createHudFrame()
+  if hudFrame or not _G.UIParent then return end
+
+  local f = _G.CreateFrame("Frame", "QuestDropStatHudFrame", _G.UIParent)
+  f:SetSize(560, 28)
+  f:SetFrameStrata("MEDIUM")
+  f:SetMovable(true)
+  f:EnableMouse(true)
+  f:SetClampedToScreen(true)
+  f:RegisterForDrag("LeftButton")
+
+  local pos = _G.QuestDropStatDB and _G.QuestDropStatDB.onScreenPos
+  if type(pos) == "table" and pos.point then
+    f:SetPoint(pos.point, _G.UIParent, pos.relPoint or pos.point, pos.x or 0, pos.y or 180)
+  else
+    f:SetPoint("CENTER", _G.UIParent, "CENTER", 0, 180)
+  end
+
+  local dragBg = f:CreateTexture(nil, "BACKGROUND")
+  dragBg:SetAllPoints()
+  dragBg:SetColorTexture(0.05, 0.08, 0.12, 0.45)
+  dragBg:Hide()
+  f.dragBg = dragBg
+
+  local text = f:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+  text:SetPoint("CENTER", 0, 0)
+  text:SetWidth(548)
+  text:SetJustifyH("CENTER")
+  text:SetWordWrap(true)
+  if text.SetShadowOffset then
+    text:SetShadowOffset(1, -1)
+    text:SetShadowColor(0, 0, 0, 0.9)
+  end
+  f.text = text
+
+  f:SetScript("OnEnter", function(self)
+    self.dragBg:Show()
+  end)
+  f:SetScript("OnLeave", function(self)
+    if not self.isDragging and Tracker.IsOnScreenLocked() then
+      self.dragBg:Hide()
+    end
+  end)
+  f:SetScript("OnDragStart", function(self)
+    if Tracker.IsOnScreenLocked() then return end
+    self.isDragging = true
+    self.dragBg:Show()
+    self:StartMoving()
+  end)
+  f:SetScript("OnDragStop", function(self)
+    self.isDragging = false
+    self:StopMovingOrSizing()
+    if self.GetPoint and _G.QuestDropStatDB then
+      local point, _, relPoint, x, y = self:GetPoint()
+      if point then
+        _G.QuestDropStatDB.onScreenPos = {
+          point = point,
+          relPoint = relPoint or point,
+          x = x or 0,
+          y = y or 0,
+        }
+      end
+    end
+    if Tracker.IsOnScreenLocked() then
+      self.dragBg:Hide()
+    else
+      self.dragBg:Show()
+    end
+  end)
+
+  f:Hide()
+  hudFrame = f
+
+  local driver = _G.CreateFrame("Frame", nil, _G.UIParent)
+  local elapsedAcc = 0
+  driver:SetScript("OnUpdate", function(_, elapsed)
+    elapsedAcc = elapsedAcc + (elapsed or 0)
+    if elapsedAcc < 0.25 then return end
+    elapsedAcc = 0
+    if Tracker.IsOnScreenEnabled() or (hudFrame and hudFrame:IsShown()) then
+      UI.UpdateHud()
+    end
+  end)
+  hudDriver = driver
+end
+
 local function createMinimapButton()
   if minimapButton or not _G.Minimap then return end
 
@@ -666,7 +765,7 @@ local function createMinimapButton()
   btn:SetFrameStrata("MEDIUM")
   btn:SetFrameLevel(8)
   btn:SetHighlightTexture("Interface\\Minimap\\UI-Minimap-ZoomButton-Highlight")
-  btn:RegisterForClicks("LeftButtonUp")
+  btn:RegisterForClicks("LeftButtonUp", "RightButtonUp")
   btn:RegisterForDrag("LeftButton")
 
   local icon = btn:CreateTexture(nil, "BACKGROUND")
@@ -679,7 +778,38 @@ local function createMinimapButton()
   border:SetPoint("TOPLEFT")
   border:SetTexture("Interface\\Minimap\\MiniMap-TrackingBorder")
 
-  btn:SetScript("OnClick", function()
+  btn:SetScript("OnClick", function(self, button)
+    if button == "RightButton" then
+      if _G.IsShiftKeyDown and _G.IsShiftKeyDown() then
+        local locked = Tracker.ToggleOnScreenLock()
+        if _G.DEFAULT_CHAT_FRAME and _G.DEFAULT_CHAT_FRAME.AddMessage then
+          _G.DEFAULT_CHAT_FRAME:AddMessage(locked and L["HUD_LOCKED_MSG"] or L["HUD_UNLOCKED_MSG"])
+        end
+        if locked then
+          hudPreviewUntil = 0
+        end
+        UI.UpdateHud()
+        if _G.GameTooltip and _G.GameTooltip.IsOwned and _G.GameTooltip:IsOwned(self) then
+          showMinimapTooltip(self)
+        end
+        return
+      end
+
+      local enabled = Tracker.ToggleOnScreen()
+      if _G.DEFAULT_CHAT_FRAME and _G.DEFAULT_CHAT_FRAME.AddMessage then
+        _G.DEFAULT_CHAT_FRAME:AddMessage(enabled and L["HUD_ENABLED_MSG"] or L["HUD_DISABLED_MSG"])
+      end
+      if enabled then
+        hudPreviewUntil = (_G.GetTime and _G.GetTime() or 0) + 5
+      else
+        hudPreviewUntil = 0
+      end
+      UI.UpdateHud()
+      if _G.GameTooltip and _G.GameTooltip.IsOwned and _G.GameTooltip:IsOwned(self) then
+        showMinimapTooltip(self)
+      end
+      return
+    end
     UI.Toggle()
   end)
 
@@ -702,10 +832,7 @@ local function createMinimapButton()
   end)
 
   btn:SetScript("OnEnter", function(self)
-    _G.GameTooltip:SetOwner(self, "ANCHOR_LEFT")
-    _G.GameTooltip:AddLine(L["MINIMAP_TOOLTIP_TITLE"], 1, 0.82, 0)
-    _G.GameTooltip:AddLine(L["MINIMAP_TOOLTIP_HINT"], 0.85, 0.85, 0.85, true)
-    _G.GameTooltip:Show()
+    showMinimapTooltip(self)
   end)
 
   btn:SetScript("OnLeave", function()
@@ -730,6 +857,9 @@ local function createMainFrame()
   f:SetScript("OnDragStop", f.StopMovingOrSizing)
   f:SetClampedToScreen(true)
   applyDarkPanelBackdrop(f, 0.94, { 0.55, 0.55, 0.6, 1.0 })
+  f:SetScript("OnHide", function()
+    UI.UpdateHud()
+  end)
   f:Hide()
 
   if _G.UISpecialFrames then
@@ -834,12 +964,51 @@ function UI.Init()
     }
   end
   createMinimapButton()
+  createHudFrame()
+  UI.UpdateHud()
+end
+
+---Update on-screen floating progress text visibility and content.
+function UI.UpdateHud()
+  if not hudFrame then return end
+  if not Tracker.IsOnScreenEnabled() then
+    hudFrame:Hide()
+    return
+  end
+
+  local locked = Tracker.IsOnScreenLocked()
+  hudFrame:EnableMouse(not locked)
+  if not locked or hudFrame.isDragging then
+    hudFrame.dragBg:Show()
+  else
+    hudFrame.dragBg:Hide()
+  end
+
+  local lines = Tracker.GetActiveHudLines()
+  local now = _G.GetTime and _G.GetTime() or 0
+  local previewing = (not locked) or (mainFrame and mainFrame:IsShown()) or (hudPreviewUntil > now)
+
+  if #lines > 0 then
+    hudFrame.text:SetText(table.concat(lines, "\n"))
+    local h = math.max(24, (hudFrame.text:GetStringHeight() or 16) + 10)
+    hudFrame:SetHeight(h)
+    hudFrame:Show()
+  elseif previewing then
+    hudFrame.text:SetText(L["HUD_PREVIEW"])
+    local h = math.max(24, (hudFrame.text:GetStringHeight() or 16) + 10)
+    hudFrame:SetHeight(h)
+    hudFrame:Show()
+  elseif not hudFrame.isDragging then
+    hudFrame:Hide()
+  end
 end
 
 ---Refresh the main UI contents.
 function UI.Refresh()
-  if not mainFrame then return end
-  renderTree()
+  if mainFrame then
+    renderTree()
+  end
+  UI.UpdateHud()
 end
 
 ---Refresh UI only if currently visible.
@@ -847,6 +1016,7 @@ function UI.RefreshIfShown()
   if mainFrame and mainFrame:IsShown() then
     renderTree()
   end
+  UI.UpdateHud()
 end
 
 ---Toggle visibility of the main UI window.
@@ -860,5 +1030,6 @@ function UI.Toggle()
     Tracker.ScanQuestLog()
     renderTree()
     mainFrame:Show()
+    UI.UpdateHud()
   end
 end

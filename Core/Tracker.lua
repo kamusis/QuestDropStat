@@ -127,6 +127,12 @@ function Tracker.Init(db, charKey, customDeps)
   Tracker.db.version = Tracker.db.version or 1
   Tracker.db.chars = Tracker.db.chars or {}
   Tracker.db.minimapAngle = Tracker.db.minimapAngle or 225
+  if Tracker.db.onScreenEnabled == nil then
+    Tracker.db.onScreenEnabled = true
+  end
+  if Tracker.db.onScreenLocked == nil then
+    Tracker.db.onScreenLocked = true
+  end
 
   Tracker.charKey = charKey or Compat.GetCharacterKey()
   Tracker.db.chars[Tracker.charKey] = Tracker.db.chars[Tracker.charKey] or {
@@ -152,9 +158,16 @@ function Tracker.Init(db, charKey, customDeps)
   Tracker.countedKillCount = 0
   Tracker.seenLootItemForGUID = {}
   Tracker.seenLootCount = 0
+  Tracker.recentLootQty = {}
+  Tracker.lastKilledMob = nil
+  Tracker.lastLootCapture = nil
+  Tracker.lastHudContext = nil
+  Tracker.recentCompletedHud = nil
+  Tracker.chatLootSeq = 0
 
   Tracker.activeNpcIndex = {}
   Tracker.activeItemIndex = {}
+  Tracker.activeItemNameIndex = {}
   Tracker.onUpdateCallbacks = {}
 end
 
@@ -214,13 +227,13 @@ local function ensureItemNpcBucket(itemRec, npcID)
   return bucket
 end
 
-local function announceItemCompletion(qRec, itemRec)
+local function formatSummaryText(qRec, itemRec, fullKey, partialKey)
   local L = Tracker.deps.L
   local pct = formatPercent(itemRec.drops, itemRec.kills)
   local template = (itemRec.startCount and itemRec.startCount > 0)
-    and L["COMPLETE_SUMMARY_PARTIAL"]
-    or L["COMPLETE_SUMMARY_FULL"]
-  local msg = string.format(
+    and L[partialKey]
+    or L[fullKey]
+  return string.format(
     template,
     qRec.title or ("#" .. tostring(qRec.questID)),
     itemRec.name or ("#" .. tostring(itemRec.itemID)),
@@ -230,6 +243,14 @@ local function announceItemCompletion(qRec, itemRec)
     itemRec.drops or 0,
     pct
   )
+end
+
+local function announceItemCompletion(qRec, itemRec)
+  local msg = formatSummaryText(qRec, itemRec, "COMPLETE_SUMMARY_FULL", "COMPLETE_SUMMARY_PARTIAL")
+  Tracker.recentCompletedHud = {
+    text = formatSummaryText(qRec, itemRec, "HUD_PROGRESS_FULL", "HUD_PROGRESS_PARTIAL"),
+    time = Tracker.deps.time(),
+  }
   Tracker.deps.print(msg)
 end
 
@@ -238,6 +259,7 @@ local function rebuildActiveIndexes()
   local charData = Tracker.db.chars[Tracker.charKey]
   local npcIdx = {}
   local itemIdx = {}
+  local itemNameIdx = {}
 
   for questID, qRec in pairs(charData.quests) do
     if qRec.active and qRec.items then
@@ -249,6 +271,14 @@ local function rebuildActiveIndexes()
             qRec = qRec,
             itemRec = itemRec,
           }
+
+          if type(itemRec.name) == "string" and itemRec.name ~= "" then
+            itemNameIdx[itemRec.name] = itemID
+          end
+          local dbItemName = Compat.GetItemName(itemID)
+          if type(dbItemName) == "string" and dbItemName ~= "" then
+            itemNameIdx[dbItemName] = itemID
+          end
 
           local droppers = Compat.GetItemNpcDrops(itemID)
           if type(droppers) == "table" then
@@ -293,6 +323,7 @@ local function rebuildActiveIndexes()
 
   Tracker.activeNpcIndex = npcIdx
   Tracker.activeItemIndex = itemIdx
+  Tracker.activeItemNameIndex = itemNameIdx
 end
 
 local function syncCharMeta(levelOverride)
@@ -311,6 +342,29 @@ local function syncCharMeta(levelOverride)
     charData.meta.level = levelOverride
   end
   return charData.meta.level
+end
+
+local function markQuestTurnedIn(qRec, playerLevel, overwriteLevel)
+  qRec.active = false
+  qRec.turnedIn = true
+  qRec.completed = true
+  if playerLevel and (overwriteLevel or not qRec.completedLevel) then
+    qRec.completedLevel = playerLevel
+  end
+  if not qRec.completedAt then
+    qRec.completedAt = Tracker.deps.time()
+  end
+  for _, itemRec in pairs(qRec.items or {}) do
+    itemRec.completed = true
+    if itemRec.requiredCount and itemRec.requiredCount > 0
+      and (itemRec.currentCount or 0) < itemRec.requiredCount then
+      itemRec.currentCount = itemRec.requiredCount
+    end
+    if not itemRec.announced and (itemRec.kills or 0) > 0 then
+      itemRec.announced = true
+      announceItemCompletion(qRec, itemRec)
+    end
+  end
 end
 
 ---Scan the player's quest log, sync item objectives, and emit completion summaries.
@@ -435,12 +489,14 @@ function Tracker.ScanQuestLog()
       end
       if loggedQuests[questID] and not hasSamples then
         charData.quests[questID] = nil
+      elseif qRec.completed or (Compat.IsQuestFlaggedCompleted and Compat.IsQuestFlaggedCompleted(questID)) then
+        markQuestTurnedIn(qRec, playerLevel, false)
       else
         qRec.active = false
-        if qRec.completed then
-          qRec.turnedIn = true
-        end
       end
+    elseif not qRec.active and not qRec.turnedIn
+      and Compat.IsQuestFlaggedCompleted and Compat.IsQuestFlaggedCompleted(questID) then
+      markQuestTurnedIn(qRec, playerLevel, false)
     end
     if charData.quests[questID] and (qRec.completed or qRec.turnedIn) and not qRec.completedLevel and playerLevel then
       qRec.completedLevel = playerLevel
@@ -471,18 +527,22 @@ function Tracker.OnQuestTurnedIn(questID)
   local charData = Tracker.db.chars[Tracker.charKey]
   local qRec = charData.quests[questID]
   if qRec then
-    qRec.active = false
-    qRec.turnedIn = true
-    qRec.completed = true
-    if playerLevel then
-      qRec.completedLevel = playerLevel
-    end
-    if not qRec.completedAt then
-      qRec.completedAt = Tracker.deps.time()
-    end
+    markQuestTurnedIn(qRec, playerLevel, true)
   end
   rebuildActiveIndexes()
   notifyUpdate()
+end
+
+---Handle QUEST_REMOVED which on Forever can fire before or instead of QUEST_TURNED_IN.
+---@param questID number
+function Tracker.OnQuestRemoved(questID)
+  if not Tracker.db or type(questID) ~= "number" then return end
+  local Compat = Tracker.deps.Compat
+  if Compat.IsQuestFlaggedCompleted and Compat.IsQuestFlaggedCompleted(questID) then
+    Tracker.OnQuestTurnedIn(questID)
+    return
+  end
+  Tracker.ScanQuestLog()
 end
 
 ---Update cached player level on PLAYER_LEVEL_UP.
@@ -490,6 +550,77 @@ end
 function Tracker.OnPlayerLevelUp(newLevel)
   syncCharMeta(type(newLevel) == "number" and newLevel or nil)
   notifyUpdate()
+end
+
+---Manually set completion level for a recorded quest on the current character.
+---@param questID number
+---@param level number
+---@return boolean ok
+function Tracker.SetQuestCompletedLevel(questID, level)
+  if not Tracker.db or type(questID) ~= "number" or type(level) ~= "number" or level <= 0 then
+    return false
+  end
+  local charData = Tracker.db.chars[Tracker.charKey]
+  local qRec = charData and charData.quests and charData.quests[questID]
+  if not qRec then
+    return false
+  end
+  qRec.completedLevel = level
+  notifyUpdate()
+  return true
+end
+
+---Manually adjust recorded drops for a quest item (e.g. to backfill a missed drop).
+---@param questID number
+---@param itemID number
+---@param delta number?
+---@param npcID number?
+---@return boolean ok
+function Tracker.AdjustItemDrops(questID, itemID, delta, npcID)
+  if not Tracker.db or type(questID) ~= "number" or type(itemID) ~= "number" then
+    return false
+  end
+  local d = (type(delta) == "number" and delta ~= 0) and delta or 1
+  local charData = Tracker.db.chars[Tracker.charKey]
+  local qRec = charData and charData.quests and charData.quests[questID]
+  local itemRec = qRec and qRec.items and qRec.items[itemID]
+  if not itemRec then
+    return false
+  end
+
+  local targetNpcID = npcID
+  if not targetNpcID and itemRec.byNpc then
+    local bestKills = -1
+    for id, b in pairs(itemRec.byNpc) do
+      if (b.kills or 0) > bestKills then
+        bestKills = b.kills or 0
+        targetNpcID = id
+      end
+    end
+  end
+  if not targetNpcID then
+    local droppers = Tracker.deps.Compat.GetItemNpcDrops(itemID)
+    if type(droppers) == "table" and droppers[1] then
+      targetNpcID = droppers[1]
+    end
+  end
+  if not targetNpcID then
+    return false
+  end
+
+  itemRec.drops = math.max(0, (itemRec.drops or 0) + d)
+  itemRec.qty = math.max(0, (itemRec.qty or 0) + d)
+
+  local npcBucket = ensureItemNpcBucket(itemRec, targetNpcID)
+  npcBucket.drops = math.max(0, (npcBucket.drops or 0) + d)
+  npcBucket.qty = math.max(0, (npcBucket.qty or 0) + d)
+
+  local lifeBucket = ensureNpcDropBucket(charData, itemID, targetNpcID)
+  lifeBucket.drops = math.max(0, (lifeBucket.drops or 0) + d)
+  lifeBucket.qty = math.max(0, (lifeBucket.qty or 0) + d)
+
+  notifyUpdate()
+  return true
 end
 
 ---Record one valid mob kill for matching active quest items.
@@ -534,6 +665,16 @@ function Tracker.RecordKill(guid, npcID, extraItemID)
   end
 
   trackSessionGuid(Tracker.countedKillGUIDs, "countedKillCount", guid)
+  local now = Tracker.deps.time()
+  Tracker.lastKilledMob = {
+    guid = guid,
+    npcID = npcID,
+    time = now,
+  }
+  Tracker.lastHudContext = {
+    npcID = npcID,
+    time = now,
+  }
 
   local charData = Tracker.db.chars[Tracker.charKey]
   local incrementedLifetimeItem = {}
@@ -581,6 +722,19 @@ function Tracker.RecordDrop(guid, npcID, itemID, quantity)
 
   local qty = (type(quantity) == "number" and quantity > 0) and quantity or 1
   local charData = Tracker.db.chars[Tracker.charKey]
+
+  local now = Tracker.deps.time()
+  Tracker.lastHudContext = {
+    npcID = npcID,
+    time = now,
+  }
+  local recent = Tracker.recentLootQty[itemID]
+  if not recent or (now - recent.time) > 3 then
+    Tracker.recentLootQty[itemID] = { qty = qty, time = now }
+  else
+    recent.qty = recent.qty + qty
+    recent.time = now
+  end
 
   local lifeBucket = ensureNpcDropBucket(charData, itemID, npcID)
   lifeBucket.drops = lifeBucket.drops + 1
@@ -630,6 +784,10 @@ function Tracker.OnUnitState(unit)
 
     if hasThreat or (unit == "target" and playerCombat and unitCombat) then
       trackSessionGuid(Tracker.engagedGUIDs, "engagedCount", guid)
+      Tracker.lastHudContext = {
+        npcID = npcID,
+        time = Tracker.deps.time(),
+      }
     end
     return
   end
@@ -690,7 +848,76 @@ function Tracker.OnCombatLogEvent(...)
   end
 end
 
----Handle LOOT_READY using only the player's own loot slots and source GUIDs.
+local function resolveLootItemID(slot)
+  local Compat = Tracker.deps.Compat
+  local link = Tracker.deps.GetLootSlotLink(slot)
+  local itemID = Compat.ParseItemIdFromLink(link)
+  local _, lootName, slotQty = Tracker.deps.GetLootSlotInfo(slot)
+  if not itemID and type(lootName) == "string" and not Compat.IsSecret(lootName) then
+    itemID = Tracker.activeItemNameIndex[lootName]
+  end
+  return itemID, slotQty
+end
+
+local function resolveFallbackLootSource(now)
+  local Compat = Tracker.deps.Compat
+  for _, unit in ipairs({ "target", "mouseover" }) do
+    if Tracker.deps.UnitIsDead(unit) then
+      local unitGUID = Tracker.deps.UnitGUID(unit)
+      local npcID = Compat.ParseNpcIdFromGUID(unitGUID)
+      if unitGUID and npcID then
+        return unitGUID, npcID
+      end
+    end
+  end
+  if Tracker.lastKilledMob and (now - Tracker.lastKilledMob.time) <= 15 then
+    return Tracker.lastKilledMob.guid, Tracker.lastKilledMob.npcID
+  end
+  return nil, nil
+end
+
+local function buildLootSelfPattern(fmt)
+  if type(fmt) ~= "string" or fmt == "" then return nil end
+  local escaped = fmt:gsub("([%(%)%.%%%+%-%*%?%[%]%^%$])", "%%%1")
+  escaped = escaped:gsub("%%%%s", "(.+)"):gsub("%%%%d", "(%%d+)")
+  return "^" .. escaped .. "$"
+end
+
+local function parseSelfLootMessage(msg)
+  local Compat = Tracker.deps.Compat
+  if type(msg) ~= "string" or Compat.IsSecret(msg) then return nil, 0 end
+
+  local matched = false
+  local qty = 1
+
+  local patMulti = buildLootSelfPattern(_G.LOOT_ITEM_SELF_MULTIPLE)
+  local patSingle = buildLootSelfPattern(_G.LOOT_ITEM_SELF)
+  if patMulti then
+    local _, qStr = msg:match(patMulti)
+    if qStr then
+      matched = true
+      qty = tonumber(qStr) or 1
+    end
+  end
+  if not matched and patSingle and msg:match(patSingle) then
+    matched = true
+  end
+
+  -- Fallback for offline unit tests or clients missing LOOT_ITEM_SELF globals
+  if not matched and not _G.LOOT_ITEM_SELF then
+    if msg:find("^你获得了物品") or msg:find("^你拾取了物品") or msg:find("^You receive loot:") then
+      matched = true
+      local qStr = msg:match("|r%s*[xX×](%d+)")
+      if qStr then qty = tonumber(qStr) or 1 end
+    end
+  end
+
+  if not matched then return nil, 0 end
+  local itemID = Compat.ParseItemIdFromLink(msg)
+  return itemID, qty
+end
+
+---Handle LOOT_READY / LOOT_OPENED using only the player's own loot slots and source GUIDs.
 function Tracker.OnLootReady()
   if not Tracker.db then return end
   local Compat = Tracker.deps.Compat
@@ -699,20 +926,21 @@ function Tracker.OnLootReady()
     return
   end
 
+  local now = Tracker.deps.time()
   local lootedAnyMob = {}
 
   -- Pass 1: record kills for any corpse GUID opened by the player that belongs to an active quest NPC
   for slot = 1, numItems do
     local sources = { Tracker.deps.GetLootSourceInfo(slot) }
-    local link = Tracker.deps.GetLootSlotLink(slot)
-    local itemID = Compat.ParseItemIdFromLink(link)
+    local itemID = resolveLootItemID(slot)
     local relevantItem = itemID and Tracker.activeItemIndex[itemID] ~= nil
 
     for i = 1, #sources, 2 do
       local guid = sources[i]
       local npcID = Compat.ParseNpcIdFromGUID(guid)
-      if guid and npcID and not lootedAnyMob[guid] then
-        if Tracker.activeNpcIndex[npcID] or relevantItem then
+      if guid and npcID then
+        Tracker.lastLootCapture = { guid = guid, npcID = npcID, time = now }
+        if not lootedAnyMob[guid] and (Tracker.activeNpcIndex[npcID] or relevantItem) then
           lootedAnyMob[guid] = true
           if not Tracker.countedKillGUIDs[guid] then
             Tracker.RecordKill(guid, npcID, relevantItem and itemID or nil)
@@ -724,10 +952,8 @@ function Tracker.OnLootReady()
 
   -- Pass 2: record drops for active quest items
   for slot = 1, numItems do
-    local link = Tracker.deps.GetLootSlotLink(slot)
-    local itemID = Compat.ParseItemIdFromLink(link)
+    local itemID, slotQty = resolveLootItemID(slot)
     if itemID and Tracker.activeItemIndex[itemID] then
-      local _, _, slotQty = Tracker.deps.GetLootSlotInfo(slot)
       local sources = { Tracker.deps.GetLootSourceInfo(slot) }
       if #sources >= 2 then
         for i = 1, #sources, 2 do
@@ -738,14 +964,55 @@ function Tracker.OnLootReady()
             Tracker.RecordDrop(guid, npcID, itemID, srcQty or slotQty or 1)
           end
         end
-      elseif Tracker.deps.UnitIsDead("target") then
-        local targetGUID = Tracker.deps.UnitGUID("target")
-        local npcID = Compat.ParseNpcIdFromGUID(targetGUID)
-        if targetGUID and npcID then
-          Tracker.RecordDrop(targetGUID, npcID, itemID, slotQty or 1)
+      else
+        local guid, npcID = resolveFallbackLootSource(now)
+        if guid and npcID then
+          Tracker.RecordDrop(guid, npcID, itemID, slotQty or 1)
         end
       end
     end
+  end
+end
+
+---Fallback handler for CHAT_MSG_LOOT when LOOT_READY/LOOT_OPENED missed a self-looted quest item.
+---@param msg string?
+function Tracker.OnChatMsgLoot(msg)
+  if not Tracker.db then return end
+  local itemID, qty = parseSelfLootMessage(msg)
+  if not itemID or not Tracker.activeItemIndex[itemID] then return end
+
+  local now = Tracker.deps.time()
+  Tracker.lastHudContext = {
+    npcID = npcID,
+    time = now,
+  }
+  local recent = Tracker.recentLootQty[itemID]
+  if recent and (now - recent.time) <= 3 and recent.qty > 0 then
+    recent.qty = math.max(0, recent.qty - qty)
+    return
+  end
+
+  local guid, npcID = nil, nil
+  if Tracker.lastLootCapture and (now - Tracker.lastLootCapture.time) <= 3 then
+    guid, npcID = Tracker.lastLootCapture.guid, Tracker.lastLootCapture.npcID
+  else
+    guid, npcID = resolveFallbackLootSource(now)
+  end
+
+  if not npcID then
+    local droppers = Tracker.deps.Compat.GetItemNpcDrops(itemID)
+    if type(droppers) == "table" and droppers[1] then
+      npcID = droppers[1]
+    end
+  end
+
+  if not guid and npcID then
+    Tracker.chatLootSeq = (Tracker.chatLootSeq or 0) + 1
+    guid = string.format("chatloot:%d:%d:%d", itemID, now, Tracker.chatLootSeq)
+  end
+
+  if guid and npcID then
+    Tracker.RecordDrop(guid, npcID, itemID, qty)
   end
 end
 
@@ -1111,4 +1378,93 @@ function Tracker.GetNpcTooltipStats(npcID)
   end
 
   return out
+end
+
+---Return whether on-screen progress text is enabled.
+---@return boolean
+function Tracker.IsOnScreenEnabled()
+  return Tracker.db ~= nil and Tracker.db.onScreenEnabled ~= false
+end
+
+---Toggle on-screen progress display and return new state.
+---@return boolean enabled
+function Tracker.ToggleOnScreen()
+  if not Tracker.db then return false end
+  Tracker.db.onScreenEnabled = not Tracker.IsOnScreenEnabled()
+  return Tracker.db.onScreenEnabled
+end
+
+---Return whether on-screen progress text position is locked.
+---@return boolean
+function Tracker.IsOnScreenLocked()
+  return Tracker.db == nil or Tracker.db.onScreenLocked ~= false
+end
+
+---Toggle on-screen progress position lock and return new locked state.
+---@return boolean locked
+function Tracker.ToggleOnScreenLock()
+  if not Tracker.db then return true end
+  local nextLocked = not Tracker.IsOnScreenLocked()
+  Tracker.db.onScreenLocked = nextLocked
+  if not nextLocked then
+    Tracker.db.onScreenEnabled = true
+  end
+  return nextLocked
+end
+
+---Return live HUD summary lines when fighting or targeting an active quest-drop mob.
+---@return string[] lines
+function Tracker.GetActiveHudLines()
+  if not Tracker.db or not Tracker.IsOnScreenEnabled() then
+    return {}
+  end
+
+  local Compat = Tracker.deps.Compat
+  local now = Tracker.deps.time()
+  local activeNpcID = nil
+
+  if Tracker.deps.UnitExists("target")
+    and not Tracker.deps.UnitIsPlayer("target")
+    and not Tracker.deps.UnitPlayerControlled("target") then
+    local tapDenied = Tracker.deps.UnitIsTapDenied("target")
+    local targetGUID = Tracker.deps.UnitGUID("target")
+    if not Compat.IsSecret(tapDenied) and not tapDenied and targetGUID and not Compat.IsSecret(targetGUID) then
+      local npcID = Compat.ParseNpcIdFromGUID(targetGUID)
+      if npcID and Tracker.activeNpcIndex[npcID] then
+        activeNpcID = npcID
+      end
+    end
+  end
+
+  if not activeNpcID and Tracker.lastHudContext and (now - Tracker.lastHudContext.time) <= 5 then
+    if Tracker.activeNpcIndex[Tracker.lastHudContext.npcID] then
+      activeNpcID = Tracker.lastHudContext.npcID
+    end
+  end
+
+  local lines = {}
+  if activeNpcID and Tracker.activeNpcIndex[activeNpcID] then
+    local seen = {}
+    local entries = {}
+    for _, entry in ipairs(Tracker.activeNpcIndex[activeNpcID]) do
+      local key = tostring(entry.questID) .. ":" .. tostring(entry.itemID)
+      if not seen[key] then
+        seen[key] = true
+        entries[#entries + 1] = entry
+      end
+    end
+    table.sort(entries, function(a, b)
+      if a.questID ~= b.questID then return a.questID < b.questID end
+      return a.itemID < b.itemID
+    end)
+    for _, entry in ipairs(entries) do
+      lines[#lines + 1] = formatSummaryText(entry.qRec, entry.itemRec, "HUD_PROGRESS_FULL", "HUD_PROGRESS_PARTIAL")
+    end
+  end
+
+  if #lines == 0 and Tracker.recentCompletedHud and (now - Tracker.recentCompletedHud.time) <= 5 then
+    lines[1] = Tracker.recentCompletedHud.text
+  end
+
+  return lines
 end

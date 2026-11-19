@@ -380,6 +380,20 @@ function Compat.ResolveQuestItemObjectives(questID, questLogIndex)
   return result
 end
 
+---Return true when the character has already turned in this quest on the server.
+---@param questID number
+---@return boolean
+function Compat.IsQuestFlaggedCompleted(questID)
+  if type(questID) ~= "number" then return false end
+  if _G.C_QuestLog and _G.C_QuestLog.IsQuestFlaggedCompleted then
+    return _G.C_QuestLog.IsQuestFlaggedCompleted(questID) == true
+  end
+  if _G.IsQuestFlaggedCompleted then
+    return _G.IsQuestFlaggedCompleted(questID) == true
+  end
+  return false
+end
+
 ---Return eligible dropper NPC IDs for an item from QuestieDB.
 ---@param itemID number
 ---@return number[]

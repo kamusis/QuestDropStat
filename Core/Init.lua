@@ -68,6 +68,8 @@ frame:RegisterEvent("QUEST_TURNED_IN")
 frame:RegisterEvent("QUEST_REMOVED")
 frame:RegisterEvent("QUEST_LOG_UPDATE")
 frame:RegisterEvent("LOOT_READY")
+frame:RegisterEvent("LOOT_OPENED")
+frame:RegisterEvent("CHAT_MSG_LOOT")
 frame:RegisterEvent("PLAYER_TARGET_CHANGED")
 frame:RegisterEvent("UPDATE_MOUSEOVER_UNIT")
 frame:RegisterEvent("NAME_PLATE_UNIT_ADDED")
@@ -94,20 +96,30 @@ frame:SetScript("OnEvent", function(_, event, arg1, arg2)
     else
       scheduleScan()
     end
-  elseif event == "QUEST_TURNED_IN" or event == "QUEST_REMOVED" then
-    if type(arg1) == "number" and event == "QUEST_TURNED_IN" then
+  elseif event == "QUEST_TURNED_IN" then
+    if type(arg1) == "number" then
       Tracker.OnQuestTurnedIn(arg1)
     else
       scheduleScan()
     end
+  elseif event == "QUEST_REMOVED" then
+    if type(arg1) == "number" then
+      Tracker.OnQuestRemoved(arg1)
+    end
+    scheduleScan()
   elseif event == "QUEST_LOG_UPDATE" then
     scheduleScan()
   elseif event == "COMBAT_LOG_EVENT_UNFILTERED" then
     Tracker.OnCombatLogEvent()
-  elseif event == "LOOT_READY" then
+  elseif event == "LOOT_READY" or event == "LOOT_OPENED" then
     Tracker.OnLootReady()
+  elseif event == "CHAT_MSG_LOOT" then
+    Tracker.OnChatMsgLoot(arg1)
   elseif event == "PLAYER_TARGET_CHANGED" then
     Tracker.OnUnitState("target")
+    if ns.UI and ns.UI.UpdateHud then
+      ns.UI.UpdateHud()
+    end
   elseif event == "UPDATE_MOUSEOVER_UNIT" then
     Tracker.OnUnitState("mouseover")
   elseif event == "NAME_PLATE_UNIT_ADDED" then
@@ -127,6 +139,29 @@ _G.SlashCmdList["QUESTDROPSTAT"] = function(msg)
   local cmd = type(msg) == "string" and msg:lower():gsub("^%s+", ""):gsub("%s+$", "") or ""
   if cmd == "scan" then
     Tracker.ScanQuestLog()
+    return
+  end
+  if cmd == "lock" then
+    local locked = Tracker.ToggleOnScreenLock()
+    if _G.DEFAULT_CHAT_FRAME and _G.DEFAULT_CHAT_FRAME.AddMessage then
+      _G.DEFAULT_CHAT_FRAME:AddMessage(locked and L["HUD_LOCKED_MSG"] or L["HUD_UNLOCKED_MSG"])
+    end
+    if ns.UI and ns.UI.UpdateHud then
+      ns.UI.UpdateHud()
+    end
+    return
+  end
+  local qidStr, lvlStr = cmd:match("^level%s+(%d+)%s+(%d+)$")
+  if qidStr and lvlStr then
+    Tracker.SetQuestCompletedLevel(tonumber(qidStr), tonumber(lvlStr))
+    return
+  end
+  local aqStr, aiStr, adStr, anStr = cmd:match("^adddrop%s+(%d+)%s+(%d+)%s*(%-?%d*)%s*(%d*)$")
+  if aqStr and aiStr then
+    local ok = Tracker.AdjustItemDrops(tonumber(aqStr), tonumber(aiStr), tonumber(adStr) or 1, tonumber(anStr))
+    if ok and _G.DEFAULT_CHAT_FRAME and _G.DEFAULT_CHAT_FRAME.AddMessage then
+      _G.DEFAULT_CHAT_FRAME:AddMessage(string.format("|cff33ff99[QuestDropStat]|r Updated drops for quest %s item %s.", aqStr, aiStr))
+    end
     return
   end
   if ns.UI and ns.UI.Toggle then

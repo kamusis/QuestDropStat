@@ -12,6 +12,17 @@ L["UNKNOWN_ZONE"] = "Other"
 -- Chat completion summary
 L["COMPLETE_SUMMARY_FULL"] = "|cff33ff99[QuestDropStat]|r [%s] %s (%d/%d): killed %d quest mobs, dropped %d times, drop rate %.1f%%"
 L["COMPLETE_SUMMARY_PARTIAL"] = "|cff33ff99[QuestDropStat]|r [%s] %s (%d/%d): killed %d quest mobs, dropped %d times (recorded after addon start), drop rate %.1f%%"
+L["HUD_PROGRESS_FULL"] = "|cff33ff99[%s]|r %s (%d/%d): killed %d quest mobs, dropped %d times, drop rate %.1f%%"
+L["HUD_PROGRESS_PARTIAL"] = "|cff33ff99[%s]|r %s (%d/%d): killed %d quest mobs, dropped %d times (recorded after addon start), drop rate %.1f%%"
+L["HUD_PREVIEW"] = "|cff33ff99[QuestDropStat]|r On-screen progress (drag to move; Shift+Right-click minimap or /qds lock to lock)"
+L["HUD_ENABLED_MSG"] = "|cff33ff99[QuestDropStat]|r On-screen progress display: ON"
+L["HUD_DISABLED_MSG"] = "|cff33ff99[QuestDropStat]|r On-screen progress display: OFF"
+L["HUD_LOCKED_MSG"] = "|cff33ff99[QuestDropStat]|r On-screen position: Locked (auto-hides after 5s)"
+L["HUD_UNLOCKED_MSG"] = "|cff33ff99[QuestDropStat]|r On-screen position: Unlocked (always visible for dragging)"
+L["STATE_ON"] = "ON"
+L["STATE_OFF"] = "OFF"
+L["STATE_LOCKED"] = "Locked"
+L["STATE_UNLOCKED"] = "Unlocked"
 
 -- Tooltip
 L["TOOLTIP_DROP_LINE"] = "%s: %.1f%% (%d/%d)"
@@ -20,7 +31,7 @@ L["TOOLTIP_CHAR_TAG"] = "Mine"
 
 -- Minimap button
 L["MINIMAP_TOOLTIP_TITLE"] = "QuestDropStat"
-L["MINIMAP_TOOLTIP_HINT"] = "Left-click: Toggle window\nDrag: Move button"
+L["MINIMAP_TOOLTIP_HINT"] = "Left-click: Toggle window\nRight-click: On-screen text (%s)\nShift+Right-click: Lock/Unlock (%s)\nDrag: Move button"
 
 -- Main UI
 L["UI_TITLE"] = "QuestDropStat - Quest Item Drop Rates"
