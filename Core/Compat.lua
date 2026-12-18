@@ -40,32 +40,51 @@ function Compat.ParseItemIdFromLink(link)
   return tonumber(link:match("item:(%d+)"))
 end
 
+local function resolvePlayerRealm()
+  local realm = _G.GetRealmName and _G.GetRealmName() or nil
+  if type(realm) == "string" and realm ~= "" then
+    return realm
+  end
+  if _G.GetNormalizedRealmName then
+    realm = _G.GetNormalizedRealmName()
+    if type(realm) == "string" and realm ~= "" then
+      return realm
+    end
+  end
+  return ""
+end
+
 ---Return normalized character identifier "Name-Realm".
 ---@return string
 function Compat.GetCharacterKey()
   local name = _G.UnitName and _G.UnitName("player") or "Unknown"
-  local realm = _G.GetRealmName and _G.GetRealmName() or "Unknown"
-  return tostring(name) .. "-" .. tostring(realm)
+  local realm = resolvePlayerRealm()
+  return tostring(name) .. "-" .. realm
 end
 
----Return current player metadata (name, realm, race, class, classFile, level).
+---Return current player metadata (name, realm, race, class, classFile, level, guid).
 ---@return table
 function Compat.GetCharacterMeta()
   local name = _G.UnitName and _G.UnitName("player") or "Unknown"
-  local realm = _G.GetRealmName and _G.GetRealmName() or "Unknown"
+  local realm = resolvePlayerRealm()
   local race = _G.UnitRace and _G.UnitRace("player") or nil
   local className, classFile = nil, nil
   if _G.UnitClass then
     className, classFile = _G.UnitClass("player")
   end
   local level = _G.UnitLevel and _G.UnitLevel("player") or nil
+  local guid = _G.UnitGUID and _G.UnitGUID("player") or nil
+  if Compat.IsSecret(guid) then
+    guid = nil
+  end
   return {
     name = tostring(name),
-    realm = tostring(realm),
+    realm = realm ~= "" and realm or nil,
     race = race,
     class = className,
     classFile = classFile,
     level = (type(level) == "number" and level > 0) and level or nil,
+    guid = (type(guid) == "string" and guid ~= "") and guid or nil,
   }
 end
 

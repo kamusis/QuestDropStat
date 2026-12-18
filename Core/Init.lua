@@ -63,6 +63,7 @@ end
 
 frame:RegisterEvent("ADDON_LOADED")
 frame:RegisterEvent("PLAYER_LOGIN")
+frame:RegisterEvent("PLAYER_ENTERING_WORLD")
 frame:RegisterEvent("QUEST_ACCEPTED")
 frame:RegisterEvent("QUEST_TURNED_IN")
 frame:RegisterEvent("QUEST_REMOVED")
@@ -88,6 +89,12 @@ frame:SetScript("OnEvent", function(_, event, arg1, arg2)
     end
   elseif event == "PLAYER_LOGIN" then
     bootstrap()
+  elseif event == "PLAYER_ENTERING_WORLD" then
+    if not initialized then
+      bootstrap()
+    else
+      Tracker.ReconcileCharKey()
+    end
   elseif event == "QUEST_ACCEPTED" then
     -- Classic fires (questLogIndex, questID) or (questID) depending on client build
     local questID = (type(arg2) == "number" and arg2 > 0) and arg2 or arg1

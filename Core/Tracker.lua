@@ -110,6 +110,160 @@ local function createDefaultDeps()
   }
 end
 
+local function isEmptyRealmKey(key)
+  return type(key) == "string" and key:match("%-$") ~= nil
+end
+
+local function mergeCharBuckets(dst, src)
+  if not dst or not src or dst == src then return end
+  dst.drops = dst.drops or {}
+  dst.quests = dst.quests or {}
+
+  for itemID, npcMap in pairs(src.drops or {}) do
+    dst.drops[itemID] = dst.drops[itemID] or {}
+    for npcID, sb in pairs(npcMap) do
+      local dbucket = dst.drops[itemID][npcID]
+      if not dbucket then
+        dst.drops[itemID][npcID] = {
+          kills = sb.kills or 0,
+          drops = sb.drops or 0,
+          qty = sb.qty or 0,
+          name = sb.name,
+        }
+      else
+        dbucket.kills = (dbucket.kills or 0) + (sb.kills or 0)
+        dbucket.drops = (dbucket.drops or 0) + (sb.drops or 0)
+        dbucket.qty = (dbucket.qty or 0) + (sb.qty or 0)
+        if not dbucket.name and sb.name then
+          dbucket.name = sb.name
+        end
+      end
+    end
+  end
+
+  for questID, sq in pairs(src.quests or {}) do
+    local dq = dst.quests[questID]
+    if not dq then
+      dst.quests[questID] = sq
+    else
+      dq.title = dq.title or sq.title
+      dq.zone = dq.zone or sq.zone
+      if (sq.level or 0) > (dq.level or 0) then
+        dq.level = sq.level
+      end
+      dq.active = dq.active or sq.active
+      dq.completed = dq.completed or sq.completed
+      dq.turnedIn = dq.turnedIn or sq.turnedIn
+      if sq.firstSeenAt and (not dq.firstSeenAt or sq.firstSeenAt < dq.firstSeenAt) then
+        dq.firstSeenAt = sq.firstSeenAt
+      end
+      dq.completedAt = dq.completedAt or sq.completedAt
+      dq.completedLevel = dq.completedLevel or sq.completedLevel
+      dq.items = dq.items or {}
+
+      for itemID, si in pairs(sq.items or {}) do
+        local di = dq.items[itemID]
+        if not di then
+          dq.items[itemID] = si
+        else
+          di.name = di.name or si.name
+          di.startCount = math.min(di.startCount or 0, si.startCount or 0)
+          di.currentCount = math.max(di.currentCount or 0, si.currentCount or 0)
+          di.requiredCount = math.max(di.requiredCount or 0, si.requiredCount or 0)
+          di.kills = (di.kills or 0) + (si.kills or 0)
+          di.drops = (di.drops or 0) + (si.drops or 0)
+          di.qty = (di.qty or 0) + (si.qty or 0)
+          di.completed = di.completed or si.completed
+          di.announced = di.announced or si.announced
+          di.byNpc = di.byNpc or {}
+          for npcID, snb in pairs(si.byNpc or {}) do
+            local dnb = di.byNpc[npcID]
+            if not dnb then
+              di.byNpc[npcID] = snb
+            else
+              dnb.kills = (dnb.kills or 0) + (snb.kills or 0)
+              dnb.drops = (dnb.drops or 0) + (snb.drops or 0)
+              dnb.qty = (dnb.qty or 0) + (snb.qty or 0)
+            end
+          end
+        end
+      end
+    end
+  end
+end
+
+local function isSameLegacyChar(meta, key, bucket)
+  local bm = bucket and bucket.meta
+  if not bm or not meta or not meta.name or bm.name ~= meta.name then
+    return false
+  end
+  if meta.race and bm.race and bm.race ~= meta.race then
+    return false
+  end
+  if meta.class and bm.class and bm.class ~= meta.class then
+    return false
+  end
+  return isEmptyRealmKey(key) or true
+end
+
+local function scoreCharBucket(bucket)
+  if type(bucket) ~= "table" then return 0 end
+  local questCount = 0
+  for _ in pairs(bucket.quests or {}) do
+    questCount = questCount + 1
+  end
+  local dropCount = 0
+  for _ in pairs(bucket.drops or {}) do
+    dropCount = dropCount + 1
+  end
+  return questCount * 1000 + dropCount
+end
+
+local function resolveCharKey(db, rawKey, meta)
+  local matchedKeys = {}
+  local canonicalKey = nil
+  local canonicalScore = -1
+
+  for k, bucket in pairs(db.chars) do
+    local bm = bucket and bucket.meta
+    local sameByGuid = meta and meta.guid and bm and bm.guid and bm.guid == meta.guid
+    local sameLegacy = (not (meta and meta.guid and bm and bm.guid))
+      and (isEmptyRealmKey(rawKey) or isEmptyRealmKey(k))
+      and isSameLegacyChar(meta, k, bucket)
+
+    if sameByGuid or sameLegacy or k == rawKey then
+      matchedKeys[#matchedKeys + 1] = k
+      if not isEmptyRealmKey(k) then
+        local score = scoreCharBucket(bucket)
+        if not canonicalKey or score > canonicalScore or (score == canonicalScore and k < canonicalKey) then
+          canonicalKey = k
+          canonicalScore = score
+        end
+      end
+    end
+  end
+
+  if not isEmptyRealmKey(rawKey) then
+    canonicalKey = rawKey
+  elseif not canonicalKey then
+    canonicalKey = rawKey
+  end
+
+  db.chars[canonicalKey] = db.chars[canonicalKey] or {
+    drops = {},
+    quests = {},
+  }
+  local target = db.chars[canonicalKey]
+  for _, k in ipairs(matchedKeys) do
+    if k ~= canonicalKey and db.chars[k] then
+      mergeCharBuckets(target, db.chars[k])
+      db.chars[k] = nil
+    end
+  end
+
+  return canonicalKey
+end
+
 ---Initialize Tracker state with SavedVariables DB and character key.
 ---@param db table
 ---@param charKey string?
@@ -134,21 +288,17 @@ function Tracker.Init(db, charKey, customDeps)
     Tracker.db.onScreenLocked = true
   end
 
-  Tracker.charKey = charKey or Compat.GetCharacterKey()
-  Tracker.db.chars[Tracker.charKey] = Tracker.db.chars[Tracker.charKey] or {
-    drops = {},
-    quests = {},
-  }
+  local meta = Compat.GetCharacterMeta and Compat.GetCharacterMeta() or {}
+  local rawKey = charKey or Compat.GetCharacterKey()
+  Tracker.charKey = resolveCharKey(Tracker.db, rawKey, meta)
+
   local charData = Tracker.db.chars[Tracker.charKey]
   charData.drops = charData.drops or {}
   charData.quests = charData.quests or {}
-  if Compat.GetCharacterMeta then
-    local meta = Compat.GetCharacterMeta()
-    charData.meta = charData.meta or {}
-    for k, v in pairs(meta) do
-      if v ~= nil then
-        charData.meta[k] = v
-      end
+  charData.meta = charData.meta or {}
+  for k, v in pairs(meta) do
+    if v ~= nil then
+      charData.meta[k] = v
     end
   end
 
@@ -1013,6 +1163,26 @@ function Tracker.OnChatMsgLoot(msg)
 
   if guid and npcID then
     Tracker.RecordDrop(guid, npcID, itemID, qty)
+  end
+end
+
+---Reconcile active character key once realm name becomes available (e.g. PLAYER_ENTERING_WORLD).
+function Tracker.ReconcileCharKey()
+  if not Tracker.db then return end
+  local Compat = Tracker.deps.Compat
+  local meta = Compat.GetCharacterMeta and Compat.GetCharacterMeta() or {}
+  local rawKey = Compat.GetCharacterKey()
+  local nextKey = resolveCharKey(Tracker.db, rawKey, meta)
+  if nextKey ~= Tracker.charKey then
+    Tracker.charKey = nextKey
+    local charData = Tracker.db.chars[Tracker.charKey]
+    charData.meta = charData.meta or {}
+    for k, v in pairs(meta) do
+      if v ~= nil then
+        charData.meta[k] = v
+      end
+    end
+    Tracker.ScanQuestLog()
   end
 end
 
