@@ -70,6 +70,7 @@ frame:RegisterEvent("QUEST_REMOVED")
 frame:RegisterEvent("QUEST_LOG_UPDATE")
 frame:RegisterEvent("LOOT_READY")
 frame:RegisterEvent("LOOT_OPENED")
+frame:RegisterEvent("LOOT_CLOSED")
 frame:RegisterEvent("CHAT_MSG_LOOT")
 frame:RegisterEvent("PLAYER_TARGET_CHANGED")
 frame:RegisterEvent("UPDATE_MOUSEOVER_UNIT")
@@ -78,11 +79,24 @@ frame:RegisterEvent("UNIT_HEALTH")
 frame:RegisterEvent("UNIT_FLAGS")
 frame:RegisterEvent("PLAYER_LEVEL_UP")
 
+local function registerPlayerSpellEvent(event)
+  if frame.RegisterUnitEvent then
+    local ok = pcall(frame.RegisterUnitEvent, frame, event, "player")
+    if ok then return end
+  end
+  frame:RegisterEvent(event)
+end
+
+registerPlayerSpellEvent("UNIT_SPELLCAST_START")
+registerPlayerSpellEvent("UNIT_SPELLCAST_SUCCEEDED")
+registerPlayerSpellEvent("UNIT_SPELLCAST_FAILED")
+registerPlayerSpellEvent("UNIT_SPELLCAST_INTERRUPTED")
+
 if not isCombatLogProtected() then
   frame:RegisterEvent("COMBAT_LOG_EVENT_UNFILTERED")
 end
 
-frame:SetScript("OnEvent", function(_, event, arg1, arg2)
+frame:SetScript("OnEvent", function(_, event, arg1, arg2, arg3)
   if event == "ADDON_LOADED" then
     if arg1 == addonName and _G.IsLoggedIn and _G.IsLoggedIn() then
       bootstrap()
@@ -120,6 +134,20 @@ frame:SetScript("OnEvent", function(_, event, arg1, arg2)
     Tracker.OnCombatLogEvent()
   elseif event == "LOOT_READY" or event == "LOOT_OPENED" then
     Tracker.OnLootReady()
+  elseif event == "LOOT_CLOSED" then
+    Tracker.OnLootClosed()
+  elseif event == "UNIT_SPELLCAST_START" then
+    if arg1 == "player" then
+      Tracker.OnPlayerSpellcastStart(arg3)
+    end
+  elseif event == "UNIT_SPELLCAST_SUCCEEDED" then
+    if arg1 == "player" then
+      Tracker.OnPlayerSpellcastSucceeded(arg3)
+    end
+  elseif event == "UNIT_SPELLCAST_FAILED" or event == "UNIT_SPELLCAST_INTERRUPTED" then
+    if arg1 == "player" then
+      Tracker.OnPlayerSpellcastFailed(arg3)
+    end
   elseif event == "CHAT_MSG_LOOT" then
     Tracker.OnChatMsgLoot(arg1)
   elseif event == "PLAYER_TARGET_CHANGED" then

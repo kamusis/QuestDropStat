@@ -19,6 +19,75 @@ local COMBAT_ENGAGE_EVENTS = {
 local AFFILIATION_MINE = 0x00000001
 local MAX_SESSION_GUIDS = 2000
 
+local NON_KILL_LOOT_SPELL_IDS = {
+  -- Skinning
+  [8613] = true, [8617] = true, [8618] = true, [10768] = true,
+  [32678] = true, [50305] = true, [74522] = true, [102216] = true,
+  [158756] = true, [194174] = true,
+  -- Herb Gathering
+  [2366] = true, [2368] = true, [3570] = true, [11993] = true,
+  [28695] = true, [50300] = true, [74519] = true, [110413] = true,
+  -- Mining
+  [2575] = true, [2576] = true, [3564] = true, [10248] = true,
+  [29354] = true, [50310] = true, [74517] = true, [102161] = true,
+  -- Corpse Salvage (Engineering), Pick Lock, Fishing
+  [49383] = true, [1804] = true,
+  [7620] = true, [7731] = true, [7732] = true, [18248] = true,
+  [33095] = true, [51294] = true, [131474] = true,
+}
+
+local NON_KILL_LOOT_BASE_IDS = { 8613, 2366, 2575, 1804 }
+local nonKillLootNamesCache = nil
+
+---Resolve localized spell name across Classic Era / Forever / Retail APIs.
+---@param spellID number
+---@return string?
+local function resolveSpellName(spellID)
+  if type(spellID) ~= "number" then return nil end
+  if _G.C_Spell and _G.C_Spell.GetSpellName then
+    local name = _G.C_Spell.GetSpellName(spellID)
+    if type(name) == "string" and name ~= "" then return name end
+  end
+  if _G.C_Spell and _G.C_Spell.GetSpellInfo then
+    local info = _G.C_Spell.GetSpellInfo(spellID)
+    if type(info) == "table" and type(info.name) == "string" and info.name ~= "" then
+      return info.name
+    end
+  end
+  if _G.GetSpellInfo then
+    local name = _G.GetSpellInfo(spellID)
+    if type(name) == "string" and name ~= "" then return name end
+  end
+  return nil
+end
+
+---Return true when spellID corresponds to Skinning or another gathering/non-kill loot cast.
+---@param spellID number?
+---@return boolean
+local function isNonKillLootSpell(spellID)
+  local Compat = Tracker.deps and Tracker.deps.Compat
+  if Compat and Compat.IsSecret and Compat.IsSecret(spellID) then
+    return false
+  end
+  if type(spellID) ~= "number" then
+    return false
+  end
+  if NON_KILL_LOOT_SPELL_IDS[spellID] then
+    return true
+  end
+  if not nonKillLootNamesCache then
+    nonKillLootNamesCache = {}
+    for _, baseID in ipairs(NON_KILL_LOOT_BASE_IDS) do
+      local baseName = resolveSpellName(baseID)
+      if baseName then
+        nonKillLootNamesCache[baseName] = true
+      end
+    end
+  end
+  local name = resolveSpellName(spellID)
+  return name ~= nil and nonKillLootNamesCache[name] == true
+end
+
 local function hasFlag(flags, mask)
   if type(flags) ~= "number" then
     return false
@@ -106,6 +175,9 @@ local function createDefaultDeps()
         return _G.GetLootSourceInfo(slot)
       end
       return nil
+    end,
+    IsFishingLoot = function()
+      return _G.IsFishingLoot and _G.IsFishingLoot() or false
     end,
   }
 end
@@ -313,6 +385,8 @@ function Tracker.Init(db, charKey, customDeps)
   Tracker.lastLootCapture = nil
   Tracker.lastHudContext = nil
   Tracker.recentCompletedHud = nil
+  Tracker.activeGatherCast = nil
+  Tracker.lastGatherLoot = nil
   Tracker.chatLootSeq = 0
 
   Tracker.activeNpcIndex = {}
@@ -1013,10 +1087,13 @@ local function resolveFallbackLootSource(now)
   local Compat = Tracker.deps.Compat
   for _, unit in ipairs({ "target", "mouseover" }) do
     if Tracker.deps.UnitIsDead(unit) then
-      local unitGUID = Tracker.deps.UnitGUID(unit)
-      local npcID = Compat.ParseNpcIdFromGUID(unitGUID)
-      if unitGUID and npcID then
-        return unitGUID, npcID
+      local tapDenied = Tracker.deps.UnitIsTapDenied(unit)
+      if Compat.IsSecret(tapDenied) or not tapDenied then
+        local unitGUID = Tracker.deps.UnitGUID(unit)
+        local npcID = Compat.ParseNpcIdFromGUID(unitGUID)
+        if unitGUID and npcID then
+          return unitGUID, npcID
+        end
       end
     end
   end
@@ -1067,6 +1144,88 @@ local function parseSelfLootMessage(msg)
   return itemID, qty
 end
 
+---Return true when the current loot window is caused by Skinning, Fishing, or other gathering rather than a kill.
+---@param now number
+---@return boolean
+local function isNonKillLootActive(now)
+  local Compat = Tracker.deps.Compat
+  local fishing = Tracker.deps.IsFishingLoot and Tracker.deps.IsFishingLoot()
+  if not Compat.IsSecret(fishing) and fishing == true then
+    return true
+  end
+  if Tracker.lastGatherLoot and (now - Tracker.lastGatherLoot.time) <= 2 then
+    return true
+  end
+  if Tracker.activeGatherCast and (now - Tracker.activeGatherCast.time) <= 5 then
+    return true
+  end
+  return false
+end
+
+---Return true when a visible unit matching guid is tap-denied (killed/tagged by someone else).
+---@param guid string
+---@return boolean
+local function isTapDeniedLootGUID(guid)
+  local Compat = Tracker.deps.Compat
+  for _, unit in ipairs({ "target", "mouseover" }) do
+    if Tracker.deps.UnitExists(unit) then
+      local unitGUID = Tracker.deps.UnitGUID(unit)
+      if unitGUID and not Compat.IsSecret(unitGUID) and unitGUID == guid then
+        local tapDenied = Tracker.deps.UnitIsTapDenied(unit)
+        if not Compat.IsSecret(tapDenied) and tapDenied == true then
+          return true
+        end
+      end
+    end
+  end
+  return false
+end
+
+---Track start of a player gathering/skinning cast so upcoming LOOT_READY is not counted as a kill.
+---@param spellID number?
+function Tracker.OnPlayerSpellcastStart(spellID)
+  if not Tracker.db then return end
+  if isNonKillLootSpell(spellID) then
+    Tracker.activeGatherCast = {
+      spellID = spellID,
+      time = Tracker.deps.time(),
+    }
+  else
+    Tracker.activeGatherCast = nil
+  end
+end
+
+---Track completion of a player gathering/skinning cast immediately before loot opens.
+---@param spellID number?
+function Tracker.OnPlayerSpellcastSucceeded(spellID)
+  if not Tracker.db then return end
+  if isNonKillLootSpell(spellID) then
+    Tracker.lastGatherLoot = {
+      spellID = spellID,
+      time = Tracker.deps.time(),
+    }
+    Tracker.activeGatherCast = nil
+  else
+    Tracker.activeGatherCast = nil
+  end
+end
+
+---Clear pending gathering cast tracking if the cast was cancelled or interrupted.
+---@param spellID number?
+function Tracker.OnPlayerSpellcastFailed(spellID)
+  if not Tracker.db or not Tracker.activeGatherCast then return end
+  local Compat = Tracker.deps.Compat
+  if spellID == nil or (not Compat.IsSecret(spellID) and Tracker.activeGatherCast.spellID == spellID) then
+    Tracker.activeGatherCast = nil
+  end
+end
+
+---Reset active gathering loot markers once the loot window closes.
+function Tracker.OnLootClosed()
+  Tracker.lastGatherLoot = nil
+  Tracker.activeGatherCast = nil
+end
+
 ---Handle LOOT_READY / LOOT_OPENED using only the player's own loot slots and source GUIDs.
 function Tracker.OnLootReady()
   if not Tracker.db then return end
@@ -1077,23 +1236,31 @@ function Tracker.OnLootReady()
   end
 
   local now = Tracker.deps.time()
+  local nonKillLoot = isNonKillLootActive(now)
+  if nonKillLoot then
+    Tracker.suppressGatherChatUntil = now + 2
+  else
+    Tracker.suppressGatherChatUntil = nil
+  end
   local lootedAnyMob = {}
 
-  -- Pass 1: record kills for any corpse GUID opened by the player that belongs to an active quest NPC
-  for slot = 1, numItems do
-    local sources = { Tracker.deps.GetLootSourceInfo(slot) }
-    local itemID = resolveLootItemID(slot)
-    local relevantItem = itemID and Tracker.activeItemIndex[itemID] ~= nil
+  -- Pass 1: record kills for corpse GUIDs owned/looted as a kill (never for skinning/gathering or tap-denied mobs)
+  if not nonKillLoot then
+    for slot = 1, numItems do
+      local sources = { Tracker.deps.GetLootSourceInfo(slot) }
+      local itemID = resolveLootItemID(slot)
+      local relevantItem = itemID and Tracker.activeItemIndex[itemID] ~= nil
 
-    for i = 1, #sources, 2 do
-      local guid = sources[i]
-      local npcID = Compat.ParseNpcIdFromGUID(guid)
-      if guid and npcID then
-        Tracker.lastLootCapture = { guid = guid, npcID = npcID, time = now }
-        if not lootedAnyMob[guid] and (Tracker.activeNpcIndex[npcID] or relevantItem) then
-          lootedAnyMob[guid] = true
-          if not Tracker.countedKillGUIDs[guid] then
-            Tracker.RecordKill(guid, npcID, relevantItem and itemID or nil)
+      for i = 1, #sources, 2 do
+        local guid = sources[i]
+        local npcID = Compat.ParseNpcIdFromGUID(guid)
+        if guid and npcID and not isTapDeniedLootGUID(guid) then
+          Tracker.lastLootCapture = { guid = guid, npcID = npcID, time = now }
+          if not lootedAnyMob[guid] and (Tracker.activeNpcIndex[npcID] or relevantItem) then
+            lootedAnyMob[guid] = true
+            if not Tracker.countedKillGUIDs[guid] then
+              Tracker.RecordKill(guid, npcID, relevantItem and itemID or nil)
+            end
           end
         end
       end
@@ -1110,13 +1277,15 @@ function Tracker.OnLootReady()
           local guid = sources[i]
           local srcQty = sources[i + 1]
           local npcID = Compat.ParseNpcIdFromGUID(guid)
-          if guid and npcID then
-            Tracker.RecordDrop(guid, npcID, itemID, srcQty or slotQty or 1)
+          if guid and npcID and not isTapDeniedLootGUID(guid) then
+            if not nonKillLoot or Tracker.engagedGUIDs[guid] or Tracker.countedKillGUIDs[guid] then
+              Tracker.RecordDrop(guid, npcID, itemID, srcQty or slotQty or 1)
+            end
           end
         end
-      else
+      elseif not nonKillLoot then
         local guid, npcID = resolveFallbackLootSource(now)
-        if guid and npcID then
+        if guid and npcID and not isTapDeniedLootGUID(guid) then
           Tracker.RecordDrop(guid, npcID, itemID, slotQty or 1)
         end
       end
@@ -1139,6 +1308,10 @@ function Tracker.OnChatMsgLoot(msg)
   local recent = Tracker.recentLootQty[itemID]
   if recent and (now - recent.time) <= 3 and recent.qty > 0 then
     recent.qty = math.max(0, recent.qty - qty)
+    return
+  end
+
+  if isNonKillLootActive(now) or (Tracker.suppressGatherChatUntil and now <= Tracker.suppressGatherChatUntil) then
     return
   end
 
